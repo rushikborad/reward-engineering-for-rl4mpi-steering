@@ -1,0 +1,35 @@
+{
+  "algo": "sac",
+  "rewards": [
+    "sparse",
+    "dense",
+    "pbrs"
+  ],
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "steps": 200000,
+  "eval_episodes": 100,
+  "eval_freq": 25000,
+  "checkpoint_freq": 25000,
+  "eval_seed": 10000,
+  "success_cm": 2.0,
+  "precision_cm": 0.5,
+  "target_cm": [
+    -2.0,
+    -5.0,
+    10.0
+  ],
+  "spawn_min_cm": 3.0,
+  "spawn_max_cm": 10.0,
+  "max_steps": 400,
+  "xml": "easy_3d_focus_coils.xml",
+  "models_dir": "experiment1_models",
+  "tensorboard_dir": "experiment1_tb",
+  "checkpoints_dir": "experiment1_checkpoints",
+  "results_dir": "experiment1_results"
+}

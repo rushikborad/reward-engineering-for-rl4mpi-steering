@@ -1,0 +1,43 @@
+{
+  "rewards": [
+    "dense",
+    "sparse",
+    "pbrs"
+  ],
+  "profiles": [
+    "clean",
+    "gravity",
+    "blood",
+    "roughness",
+    "combined"
+  ],
+  "seeds": [
+    0
+  ],
+  "steps": 200000,
+  "eval_episodes": 100,
+  "curve_episodes": 20,
+  "eval_freq": 25000,
+  "eval_seed": 10000,
+  "checkpoint_freq": 25000,
+  "target_cm": [
+    -2,
+    -3,
+    10
+  ],
+  "spawn_min_cm": 3,
+  "spawn_max_cm": 10,
+  "success_cm": 2,
+  "precision_cm": 0.5,
+  "max_steps": 400,
+  "blood_velocity_m_s": 0.01,
+  "pressure_gradient_pa_m": 100.0,
+  "gravity_m_s2": 0.3,
+  "roughness_mu": 0.5,
+  "roughness_normal_force_n": 0.01,
+  "xml": "easy_3d_focus_coils.xml",
+  "models_dir": "experiment7_models",
+  "tensorboard_dir": "experiment7_tb",
+  "checkpoints_dir": "experiment7_checkpoints",
+  "results_dir": "experiment7_results"
+}

@@ -1,0 +1,85 @@
+<!-- ============================================================
+     MPI 3D scene with DRIVE + FOCUS coil pairs
+     - Drive/selection coils: radius 0.08 m (fine, fast FFP control)
+     - Focus coils: larger radius 0.14 m (strong, coarse FFP shifting)
+       Together they extend the reachable range beyond the drive-only ~8 cm
+       limit (Knopp & Buzug, Sec. 2.6: focus field for large FOV).
+     The coil rings here are VISUAL markers; the magnetic physics is computed
+     in Python (Biot-Savart) from coil-centre sites and axes. Sphere has x/y/z
+     slide joints, gravity off; a viscous medium is modelled by Stokes drag in
+     the env. Target + FFP are non-colliding visual markers.
+     ============================================================ -->
+<mujoco model="mpi_focus_3d">
+  <option timestep="0.002" gravity="0 0 0" integrator="RK4"/>
+  <visual>
+    <global offwidth="1280" offheight="720"/>
+    <quality shadowsize="2048"/>
+  </visual>
+
+  <default>
+    <geom contype="0" conaffinity="0"/>
+  </default>
+
+  <worldbody>
+    <light name="top" pos="0 0 0.5" dir="0 0 -1" diffuse="0.8 0.8 0.8"/>
+    <light name="side" pos="0.4 -0.4 0.3" dir="-1 1 -0.6" diffuse="0.4 0.4 0.4"/>
+
+    <!-- ===== workspace cage (visual bounds) ===== -->
+    <geom name="cage" type="box" pos="0 0 0.02" size="0.13 0.13 0.008"
+          rgba="0.85 0.85 0.85 0.30"/>
+
+    <!-- ===== DRIVE / SELECTION coils (radius 0.08) ===== -->
+    <!-- x pair -->
+    <geom name="drv_xp" type="cylinder" fromto="0.16 0 0.05  0.155 0 0.05" size="0.08" rgba="0.2 0.4 1 0.20"/>
+    <geom name="drv_xn" type="cylinder" fromto="-0.16 0 0.05 -0.155 0 0.05" size="0.08" rgba="0.2 0.4 1 0.20"/>
+    <site name="drv_xp_c" pos="0.16 0 0.05"  size="0.006" rgba="0 0 1 1"/>
+    <site name="drv_xn_c" pos="-0.16 0 0.05" size="0.006" rgba="1 0 0 1"/>
+    <!-- y pair -->
+    <geom name="drv_yp" type="cylinder" fromto="0 0.16 0.05  0 0.155 0.05" size="0.08" rgba="1 0.3 0.3 0.20"/>
+    <geom name="drv_yn" type="cylinder" fromto="0 -0.16 0.05 0 -0.155 0.05" size="0.08" rgba="1 0.3 0.3 0.20"/>
+    <site name="drv_yp_c" pos="0 0.16 0.05"  size="0.006" rgba="0 0 1 1"/>
+    <site name="drv_yn_c" pos="0 -0.16 0.05" size="0.006" rgba="1 0 0 1"/>
+    <!-- z pair -->
+    <geom name="drv_zp" type="cylinder" fromto="0 0 0.20  0 0 0.195" size="0.08" rgba="0.3 0.6 1 0.20"/>
+    <geom name="drv_zn" type="cylinder" fromto="0 0 -0.10 0 0 -0.095" size="0.08" rgba="0.3 0.6 1 0.20"/>
+    <site name="drv_zp_c" pos="0 0 0.20"  size="0.006" rgba="0 0.6 1 1"/>
+    <site name="drv_zn_c" pos="0 0 -0.10" size="0.006" rgba="0 0.6 1 1"/>
+
+    <!-- ===== FOCUS coils (larger radius 0.14, strong homogeneous field) ===== -->
+    <geom name="foc_xp" type="cylinder" fromto="0.26 0 0.05  0.253 0 0.05" size="0.14" rgba="0.9 0.7 0.1 0.14"/>
+    <geom name="foc_xn" type="cylinder" fromto="-0.26 0 0.05 -0.253 0 0.05" size="0.14" rgba="0.9 0.7 0.1 0.14"/>
+    <site name="foc_xp_c" pos="0.26 0 0.05"  size="0.007" rgba="0.9 0.7 0.1 1"/>
+    <site name="foc_xn_c" pos="-0.26 0 0.05" size="0.007" rgba="0.9 0.7 0.1 1"/>
+    <geom name="foc_yp" type="cylinder" fromto="0 0.26 0.05  0 0.253 0.05" size="0.14" rgba="0.9 0.5 0.1 0.14"/>
+    <geom name="foc_yn" type="cylinder" fromto="0 -0.26 0.05 0 -0.253 0.05" size="0.14" rgba="0.9 0.5 0.1 0.14"/>
+    <site name="foc_yp_c" pos="0 0.26 0.05"  size="0.007" rgba="0.9 0.5 0.1 1"/>
+    <site name="foc_yn_c" pos="0 -0.26 0.05" size="0.007" rgba="0.9 0.5 0.1 1"/>
+    <geom name="foc_zp" type="cylinder" fromto="0 0 0.30  0 0 0.293" size="0.14" rgba="0.8 0.6 0.1 0.14"/>
+    <geom name="foc_zn" type="cylinder" fromto="0 0 -0.20 0 0 -0.195" size="0.14" rgba="0.8 0.6 0.1 0.14"/>
+    <site name="foc_zp_c" pos="0 0 0.30"  size="0.007" rgba="0.8 0.6 0.1 1"/>
+    <site name="foc_zn_c" pos="0 0 -0.20" size="0.007" rgba="0.8 0.6 0.1 1"/>
+
+    <!-- ===== microrobot (yellow), 3D slide joints ===== -->
+    <body name="sphere" pos="0 0 0.05">
+      <joint name="sx" type="slide" axis="1 0 0" damping="0.02"/>
+      <joint name="sy" type="slide" axis="0 1 0" damping="0.02"/>
+      <joint name="sz" type="slide" axis="0 0 1" damping="0.02"/>
+      <geom name="sphere_geom" type="sphere" size="0.008" rgba="1 1 0 1" mass="0.01"/>
+    </body>
+
+    <!-- ===== target (green) ===== -->
+    <body name="target" pos="0.05 0.05 0.06" mocap="true">
+      <geom name="target_geom" type="sphere" size="0.009" rgba="0 1 0 1"/>
+      <geom name="target_halo" type="sphere" size="0.015" rgba="0 1 0 0.25"/>
+    </body>
+
+    <!-- ===== field-free point marker (red), moved from Python ===== -->
+    <body name="ffp" pos="0 0 0.05">
+      <joint name="fx" type="slide" axis="1 0 0"/>
+      <joint name="fy" type="slide" axis="0 1 0"/>
+      <joint name="fz" type="slide" axis="0 0 1"/>
+      <geom name="ffp_geom" type="sphere" size="0.006" rgba="1 0.1 0.1 1"/>
+      <geom name="ffp_halo" type="sphere" size="0.012" rgba="1 0.2 0.2 0.22"/>
+    </body>
+  </worldbody>
+</mujoco>

@@ -1,0 +1,43 @@
+{
+  "algorithms": [
+    "sac"
+  ],
+  "rewards": [
+    "sparse",
+    "dense",
+    "pbrs",
+    "waypoint",
+    "shell",
+    "well",
+    "rings"
+  ],
+  "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "steps": 100000,
+  "eval_episodes": 100,
+  "eval_freq": 25000,
+  "checkpoint_freq": 25000,
+  "eval_seed": 10000,
+  "success_cm": 2.0,
+  "precision_cm": 0.5,
+  "target_cm": [
+    -2.0,
+    -3.0,
+    10.0
+  ],
+  "spawn_min_cm": 3.0,
+  "spawn_max_cm": 10.0,
+  "max_steps": 400,
+  "xml": "easy_3d_focus_coils.xml",
+  "device": "cpu",
+  "models_dir": "batchB_sac_reachable_models",
+  "tensorboard_dir": "batchB_sac_reachable_tb",
+  "checkpoints_dir": "batchB_sac_reachable_ckpt",
+  "results_dir": "batchB_sac_reachable_results",
+  "resume": true
+}

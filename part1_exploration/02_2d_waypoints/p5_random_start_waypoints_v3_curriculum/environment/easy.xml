@@ -1,0 +1,594 @@
+<mujoco model="easy">
+  <!-- Use degrees in XML, MuJoCo will convert internally -->
+  <compiler angle="degree"/>
+
+  <!-- Simulation settings: small timestep for smoother control; standard gravity -->
+  <option timestep="0.002" gravity="0 0 -9.81"/>
+
+  <visual>
+    <!-- Fog + headlight only for visualization (no physics effect) -->
+    <map fogstart="100" fogend="200"/>
+    <headlight ambient="0.55 0.55 0.55" diffuse="0.65 0.65 0.65" specular="0.05 0.05 0.05"/>
+  </visual>
+
+  <worldbody>
+
+    <!-- Table / ground where the microrobot (sphere) moves -->
+    <geom name="table" type="box"
+          pos="0 0 0"                 
+          size="0.45 0.32 0.01"        
+          rgba="0.30 0.30 0.30 0.92"
+          friction="0.8 0.01 0.0001"/> <!-- sliding / torsional / rolling -->
+
+    <!-- Microrobot: modeled as a sphere with 2D sliding joints (x,y) -->
+    <body name="sphere" pos="0.28 0.1 0.03">
+      <joint name="sphere_slide_x" type="slide" axis="1 0 0"/>  <!-- allow motion along x -->
+      <joint name="sphere_slide_y" type="slide" axis="0 1 0"/>  <!-- allow motion along y -->
+      <geom name="sphere_geom" type="sphere"
+            size="0.008" mass="0.01"    
+            rgba="1 1 0 1"
+            friction="0.002 0.0005 0.0001"/> <!-- low friction to let magnetic forces dominate -->
+    </body>
+
+    <!-- Maze / boundary walls (static obstacles) -->
+    <geom name="maze_outer_north" type="box" pos="0 0.18 0.04" size="0.18 0.010 0.03"
+      rgba="0.86 0.86 0.86 1" friction="0.8 0.1 0.001" margin="0.003"/>
+    <geom name="maze_outer_south" type="box" pos="0 -0.18 0.04" size="0.18 0.010 0.03"
+      rgba="0.86 0.86 0.86 1" friction="0.8 0.1 0.001" margin="0.003"/>
+    <geom name="maze_outer_east"  type="box" pos="0.18 0 0.04" size="0.010 0.18 0.03"
+      rgba="0.86 0.86 0.86 1" friction="0.8 0.1 0.001" margin="0.003"/>
+    <geom name="maze_outer_west"  type="box" pos="-0.18 0 0.04" size="0.010 0.18 0.03"
+      rgba="0.86 0.86 0.86 1" friction="0.8 0.1 0.001" margin="0.003"/>
+
+    <!-- Goal position for RL (green sphere + site marker for easy access in Python) -->
+    <body name="target" pos="0.10 0.10 0.03">
+      <geom name="target_geom" type="sphere" size="0.005"
+            rgba="0 1 0 1" contype="0" conaffinity="0"/> <!-- non-colliding visual goal -->
+      <site name="target_site" pos="0 0 0" size="0.004" rgba="0 1 0 1"/> <!-- used to read target pose -->
+    </body>
+
+    <!-- Scanner frame: purely visual box outlines (no collision) -->
+    <geom name="scanner_frame_n" type="box" pos="0 0.34 0.13" size="0.36 0.02 0.12"
+          rgba="0.15 0.15 0.15 0.08" contype="0" conaffinity="0"/>
+    <geom name="scanner_frame_s" type="box" pos="0 -0.34 0.13" size="0.36 0.02 0.12"
+          rgba="0.15 0.15 0.15 0.08" contype="0" conaffinity="0"/>
+    <geom name="scanner_frame_e" type="box" pos="0.34 0 0.13" size="0.02 0.36 0.12"
+          rgba="0.15 0.15 0.15 0.08" contype="0" conaffinity="0"/>
+    <geom name="scanner_frame_w" type="box" pos="-0.34 0 0.13" size="0.02 0.36 0.12"
+          rgba="0.15 0.15 0.15 0.08" contype="0" conaffinity="0"/>
+
+    <!-- Selection coils (SEL_*): coil geometry for visualization; sites mark coil centers -->
+    <body name="sel_x_neg" pos="-0.30 0 0.10">
+      <!-- Capsules approximate a circular coil ring -->
+      <geom type="capsule" fromto="0 0.0800 0   0 0.0566 0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0566 0.0566   0 0 0.0800" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.0800   0 -0.0566 0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0566 0.0566   0 -0.0800 0" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0800 0   0 -0.0566 -0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0566 -0.0566   0 0 -0.0800" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.0800   0 0.0566 -0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0566 -0.0566   0 0.0800 0" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <site name="sel_x_neg_center" pos="0 0 0" size="0.010" rgba="0 0 1 1"/> <!-- coil center reference -->
+    </body>
+
+    <body name="sel_x_pos" pos="0.30 0 0.10">
+      <geom type="capsule" fromto="0 0.0800 0   0 0.0566 0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0566 0.0566   0 0 0.0800" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.0800   0 -0.0566 0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0566 0.0566   0 -0.0800 0" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0800 0   0 -0.0566 -0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0566 -0.0566   0 0 -0.0800" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.0800   0 0.0566 -0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0566 -0.0566   0 0.0800 0" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <site name="sel_x_pos_center" pos="0 0 0" size="0.010" rgba="0 0 1 1"/>
+    </body>
+
+    <body name="sel_y_neg" pos="0 -0.30 0.10">
+      <geom type="capsule" fromto="0.0800 0 0   0.0566 0 0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0 0.0566   0 0 0.0800" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.0800   -0.0566 0 0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0 0.0566   -0.0800 0 0" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0800 0 0   -0.0566 0 -0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0 -0.0566   0 0 -0.0800" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.0800   0.0566 0 -0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0 -0.0566   0.0800 0 0" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <site name="sel_y_neg_center" pos="0 0 0" size="0.010" rgba="0 0 1 1"/>
+    </body>
+
+    <body name="sel_y_pos" pos="0 0.30 0.10">
+      <geom type="capsule" fromto="0.0800 0 0   0.0566 0 0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0 0.0566   0 0 0.0800" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.0800   -0.0566 0 0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0 0.0566   -0.0800 0 0" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0800 0 0   -0.0566 0 -0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0 -0.0566   0 0 -0.0800" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.0800   0.0566 0 -0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0 -0.0566   0.0800 0 0" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <site name="sel_y_pos_center" pos="0 0 0" size="0.010" rgba="0 0 1 1"/>
+    </body>
+
+    <!-- Z selection coils: above/below the workspace (visual only) -->
+    <body name="sel_z_neg" pos="0 0 -0.14">
+      <geom type="capsule" fromto="0.0800 0 0   0.0566 0.0566 0" size="0.0065" rgba="0.20 0.85 0.35 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0.0566 0   0 0.0800 0" size="0.0065" rgba="0.20 0.85 0.35 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0800 0   -0.0566 0.0566 0" size="0.0065" rgba="0.20 0.85 0.35 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0.0566 0   -0.0800 0 0" size="0.0065" rgba="0.20 0.85 0.35 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0800 0 0   -0.0566 -0.0566 0" size="0.0065" rgba="0.20 0.85 0.35 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 -0.0566 0   0 -0.0800 0" size="0.0065" rgba="0.20 0.85 0.35 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0800 0   0.0566 -0.0566 0" size="0.0065" rgba="0.20 0.85 0.35 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 -0.0566 0   0.0800 0 0" size="0.0065" rgba="0.20 0.85 0.35 0.60" contype="0" conaffinity="0"/>
+      <site name="sel_z_neg_center" pos="0 0 0" size="0.010" rgba="0 1 0 1"/>
+    </body>
+
+    <body name="sel_z_pos" pos="0 0 0.32">
+      <geom type="capsule" fromto="0.0800 0 0   0.0566 0.0566 0" size="0.0065" rgba="0.85 0.25 0.25 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0.0566 0   0 0.0800 0" size="0.0065" rgba="0.85 0.25 0.25 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0800 0   -0.0566 0.0566 0" size="0.0065" rgba="0.85 0.25 0.25 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0.0566 0   -0.0800 0 0" size="0.0065" rgba="0.85 0.25 0.25 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0800 0 0   -0.0566 -0.0566 0" size="0.0065" rgba="0.85 0.25 0.25 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 -0.0566 0   0 -0.0800 0" size="0.0065" rgba="0.85 0.25 0.25 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0800 0   0.0566 -0.0566 0" size="0.0065" rgba="0.85 0.25 0.25 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 -0.0566 0   0.0800 0 0" size="0.0065" rgba="0.85 0.25 0.25 0.60" contype="0" conaffinity="0"/>
+      <site name="sel_z_pos_center" pos="0 0 0" size="0.010" rgba="1 0 0 1"/>
+    </body>
+
+    <!-- Drive coils (DRV_*): produce time-varying fields in your controller (visual + center sites) -->
+    <body name="drv_x_neg" pos="-0.26 0 0.10">
+      <geom type="capsule" fromto="0 0.0800 0   0 0.0566 0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0566 0.0566   0 0 0.0800" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.0800   0 -0.0566 0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0566 0.0566   0 -0.0800 0" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0800 0   0 -0.0566 -0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0566 -0.0566   0 0 -0.0800" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.0800   0 0.0566 -0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0566 -0.0566   0 0.0800 0" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <site name="drv_x_neg_center" pos="0 0 0" size="0.010" rgba="1 0 0 1"/>
+    </body>
+
+    <body name="drv_x_pos" pos="0.26 0 0.10">
+      <geom type="capsule" fromto="0 0.0800 0   0 0.0566 0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0566 0.0566   0 0 0.0800" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.0800   0 -0.0566 0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0566 0.0566   0 -0.0800 0" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0800 0   0 -0.0566 -0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0566 -0.0566   0 0 -0.0800" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.0800   0 0.0566 -0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0566 -0.0566   0 0.0800 0" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <site name="drv_x_pos_center" pos="0 0 0" size="0.010" rgba="1 0 0 1"/>
+    </body>
+
+    <body name="drv_y_neg" pos="0 -0.26 0.10">
+      <geom type="capsule" fromto="0.0800 0 0   0.0566 0 0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0 0.0566   0 0 0.0800" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.0800   -0.0566 0 0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0 0.0566   -0.0800 0 0" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0800 0 0   -0.0566 0 -0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0 -0.0566   0 0 -0.0800" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.0800   0.0566 0 -0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0 -0.0566   0.0800 0 0" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <site name="drv_y_neg_center" pos="0 0 0" size="0.010" rgba="1 0 0 1"/>
+    </body>
+
+    <body name="drv_y_pos" pos="0 0.26 0.10">
+      <geom type="capsule" fromto="0.0800 0 0   0.0566 0 0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0 0.0566   0 0 0.0800" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.0800   -0.0566 0 0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0 0.0566   -0.0800 0 0" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0800 0 0   -0.0566 0 -0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0 -0.0566   0 0 -0.0800" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.0800   0.0566 0 -0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0 -0.0566   0.0800 0 0" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <site name="drv_y_pos_center" pos="0 0 0" size="0.010" rgba="1 0 0 1"/>
+    </body>
+
+    <!-- Z drive coils (above/below) -->
+    <body name="drv_z_neg" pos="0 0 -0.06">
+      <geom type="capsule" fromto="0.0900 0 0   0.0636 0.0636 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0636 0.0636 0   0 0.0900 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0900 0   -0.0636 0.0636 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0636 0.0636 0   -0.0900 0 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0900 0 0   -0.0636 -0.0636 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0636 -0.0636 0   0 -0.0900 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0900 0   0.0636 -0.0636 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0636 -0.0636 0   0.0900 0 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <site name="drv_z_neg_center" pos="0 0 0" size="0.010" rgba="0.2 0.6 1 1"/>
+    </body>
+
+    <body name="drv_z_pos" pos="0 0 0.24">
+      <geom type="capsule" fromto="0.0900 0 0   0.0636 0.0636 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0636 0.0636 0   0 0.0900 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0900 0   -0.0636 0.0636 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0636 0.0636 0   -0.0900 0 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0900 0 0   -0.0636 -0.0636 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0636 -0.0636 0   0 -0.0900 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0900 0   0.0636 -0.0636 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0636 -0.0636 0   0.0900 0 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <site name="drv_z_pos_center" pos="0 0 0" size="0.010" rgba="0.2 0.6 1 1"/>
+    </body>
+
+    <!-- Receive coil / sensing ring (visual only; can be used as reference for MPI signal model) -->
+    <body name="rx_ring" pos="0 0 0.10">
+      <geom type="capsule" fromto="0 0.12 0   0 0.085 0.085" size="0.0045" rgba="1.0 0.85 0.15 0.45" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.085 0.085   0 0 0.12" size="0.0045" rgba="1.0 0.85 0.15 0.45" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.12   0 -0.085 0.085" size="0.0045" rgba="1.0 0.85 0.15 0.45" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.085 0.085   0 -0.12 0" size="0.0045" rgba="1.0 0.85 0.15 0.45" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.12 0   0 -0.085 -0.085" size="0.0045" rgba="1.0 0.85 0.15 0.45" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.085 -0.085   0 0 -0.12" size="0.0045" rgba="1.0 0.85 0.15 0.45" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.12   0 0.085 -0.085" size="0.0045" rgba="1.0 0.85 0.15 0.45" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.085 -0.085   0 0.12 0" size="0.0045" rgba="1.0 0.85 0.15 0.45" contype="0" conaffinity="0"/>
+    </body>
+
+    <!-- Intermediate success-point markers (orange). Positioned from Python each
+         reset onto the waypoints between the fixed start and the target. Visual only. -->
+    <body name="wp0" pos="0 0 0.03">
+      <joint name="wp0_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp0_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp0_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp1" pos="0 0 0.03">
+      <joint name="wp1_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp1_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp1_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp2" pos="0 0 0.03">
+      <joint name="wp2_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp2_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp2_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp3" pos="0 0 0.03">
+      <joint name="wp3_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp3_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp3_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp4" pos="0 0 0.03">
+      <joint name="wp4_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp4_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp4_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp5" pos="0 0 0.03">
+      <joint name="wp5_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp5_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp5_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp6" pos="0 0 0.03">
+      <joint name="wp6_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp6_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp6_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp7" pos="0 0 0.03">
+      <joint name="wp7_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp7_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp7_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp8" pos="0 0 0.03">
+      <joint name="wp8_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp8_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp8_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp9" pos="0 0 0.03">
+      <joint name="wp9_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp9_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp9_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp10" pos="0 0 0.03">
+      <joint name="wp10_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp10_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp10_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp11" pos="0 0 0.03">
+      <joint name="wp11_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp11_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp11_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp12" pos="0 0 0.03">
+      <joint name="wp12_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp12_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp12_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp13" pos="0 0 0.03">
+      <joint name="wp13_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp13_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp13_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp14" pos="0 0 0.03">
+      <joint name="wp14_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp14_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp14_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp15" pos="0 0 0.03">
+      <joint name="wp15_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp15_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp15_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp16" pos="0 0 0.03">
+      <joint name="wp16_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp16_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp16_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp17" pos="0 0 0.03">
+      <joint name="wp17_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp17_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp17_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp18" pos="0 0 0.03">
+      <joint name="wp18_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp18_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp18_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp19" pos="0 0 0.03">
+      <joint name="wp19_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp19_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp19_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp20" pos="0 0 0.03">
+      <joint name="wp20_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp20_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp20_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp21" pos="0 0 0.03">
+      <joint name="wp21_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp21_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp21_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp22" pos="0 0 0.03">
+      <joint name="wp22_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp22_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp22_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp23" pos="0 0 0.03">
+      <joint name="wp23_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp23_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp23_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp24" pos="0 0 0.03">
+      <joint name="wp24_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp24_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp24_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp25" pos="0 0 0.03">
+      <joint name="wp25_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp25_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp25_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp26" pos="0 0 0.03">
+      <joint name="wp26_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp26_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp26_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp27" pos="0 0 0.03">
+      <joint name="wp27_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp27_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp27_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp28" pos="0 0 0.03">
+      <joint name="wp28_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp28_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp28_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp29" pos="0 0 0.03">
+      <joint name="wp29_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp29_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp29_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp30" pos="0 0 0.03">
+      <joint name="wp30_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp30_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp30_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp31" pos="0 0 0.03">
+      <joint name="wp31_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp31_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp31_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp32" pos="0 0 0.03">
+      <joint name="wp32_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp32_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp32_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp33" pos="0 0 0.03">
+      <joint name="wp33_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp33_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp33_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp34" pos="0 0 0.03">
+      <joint name="wp34_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp34_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp34_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp35" pos="0 0 0.03">
+      <joint name="wp35_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp35_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp35_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp36" pos="0 0 0.03">
+      <joint name="wp36_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp36_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp36_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp37" pos="0 0 0.03">
+      <joint name="wp37_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp37_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp37_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp38" pos="0 0 0.03">
+      <joint name="wp38_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp38_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp38_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp39" pos="0 0 0.03">
+      <joint name="wp39_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp39_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp39_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp40" pos="0 0 0.03">
+      <joint name="wp40_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp40_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp40_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp41" pos="0 0 0.03">
+      <joint name="wp41_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp41_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp41_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp42" pos="0 0 0.03">
+      <joint name="wp42_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp42_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp42_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp43" pos="0 0 0.03">
+      <joint name="wp43_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp43_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp43_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp44" pos="0 0 0.03">
+      <joint name="wp44_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp44_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp44_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp45" pos="0 0 0.03">
+      <joint name="wp45_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp45_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp45_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp46" pos="0 0 0.03">
+      <joint name="wp46_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp46_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp46_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp47" pos="0 0 0.03">
+      <joint name="wp47_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp47_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp47_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp48" pos="0 0 0.03">
+      <joint name="wp48_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp48_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp48_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp49" pos="0 0 0.03">
+      <joint name="wp49_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp49_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp49_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp50" pos="0 0 0.03">
+      <joint name="wp50_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp50_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp50_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp51" pos="0 0 0.03">
+      <joint name="wp51_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp51_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp51_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp52" pos="0 0 0.03">
+      <joint name="wp52_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp52_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp52_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp53" pos="0 0 0.03">
+      <joint name="wp53_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp53_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp53_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp54" pos="0 0 0.03">
+      <joint name="wp54_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp54_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp54_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp55" pos="0 0 0.03">
+      <joint name="wp55_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp55_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp55_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp56" pos="0 0 0.03">
+      <joint name="wp56_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp56_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp56_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp57" pos="0 0 0.03">
+      <joint name="wp57_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp57_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp57_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp58" pos="0 0 0.03">
+      <joint name="wp58_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp58_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp58_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+    <body name="wp59" pos="0 0 0.03">
+      <joint name="wp59_slide_x" type="slide" axis="1 0 0"/>
+      <joint name="wp59_slide_y" type="slide" axis="0 1 0"/>
+      <geom name="wp59_geom" type="sphere" size="0.003" mass="0.00005"
+            rgba="0.6 0.0 1.0 0.9" contype="0" conaffinity="0"/>
+    </body>
+
+    <!-- FFP marker: "field-free point" proxy object (moved by controller for visualization/debug) -->
+    <body name="ffp_marker" pos="0 0 0.03">
+      <joint name="ffp_slide_x" type="slide" axis="1 0 0"/>  <!-- allow moving marker in x -->
+      <joint name="ffp_slide_y" type="slide" axis="0 1 0"/>  <!-- allow moving marker in y -->
+      <joint name="ffp_slide_z" type="slide" axis="0 0 1"/>  <!-- allow moving marker in z -->
+      <geom name="ffp_geom" type="sphere" size="0.010" rgba="1 0 0 1"
+            contype="0" conaffinity="0"/> <!-- visual only -->
+    </body>
+
+  </worldbody>
+</mujoco>

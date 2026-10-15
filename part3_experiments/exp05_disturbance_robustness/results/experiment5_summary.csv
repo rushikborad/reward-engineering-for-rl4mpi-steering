@@ -1,0 +1,5 @@
+run_id,mode,training_seed,training_steps,evaluation_condition,target_x_cm,target_y_cm,target_z_cm,spawn_min_cm,spawn_max_cm,success_threshold_cm,precision_cm,model_path,steps_to_80pct_clean,clean_success_auc,eval_episodes,success_rate,threshold_rate,precision_rate,oob_rate,mean_closest_mm,median_closest_mm,std_closest_mm,mean_success_steps
+sac_robust_seed0,robust,0,10000,clean,-2.0,-5.0,10.0,3.0,10.0,2.0,0.5,experiment5_models\sac_robust_seed0.zip,nan,nan,10,0.0,0.0,0.0,0.0,48.79340791500388,51.672602836721445,7.271733331346911,nan
+sac_robust_seed0,robust,0,10000,mild,-2.0,-5.0,10.0,3.0,10.0,2.0,0.5,experiment5_models\sac_robust_seed0.zip,nan,nan,10,0.0,0.0,0.0,0.0,48.69212514782937,51.49408141074532,7.198094336050432,nan
+sac_robust_seed0,robust,0,10000,medium,-2.0,-5.0,10.0,3.0,10.0,2.0,0.5,experiment5_models\sac_robust_seed0.zip,nan,nan,10,0.0,0.0,0.0,0.0,48.60687185574086,51.37804263594322,7.0662265111607,nan
+sac_robust_seed0,robust,0,10000,strong,-2.0,-5.0,10.0,3.0,10.0,2.0,0.5,experiment5_models\sac_robust_seed0.zip,nan,nan,10,0.0,0.0,0.0,0.0,48.86120980954021,51.03594340782557,7.137198987862916,nan

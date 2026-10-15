@@ -1,0 +1,232 @@
+<mujoco model="easy">
+  <!-- Use degrees in XML, MuJoCo will convert internally -->
+  <compiler angle="degree"/>
+
+  <!-- Simulation settings: small timestep for smoother control; standard gravity -->
+  <option timestep="0.002" gravity="0 0 0"/>
+
+  <visual>
+    <!-- Fog + headlight only for visualization (no physics effect) -->
+    <map fogstart="100" fogend="200"/>
+    <headlight ambient="0.55 0.55 0.55" diffuse="0.65 0.65 0.65" specular="0.05 0.05 0.05"/>
+  </visual>
+
+  <worldbody>
+
+    <!-- Table / ground where the microrobot (sphere) moves -->
+    <geom name="table" type="box"
+          pos="0 0 0"                 
+          size="0.45 0.32 0.01"        
+          rgba="0.30 0.30 0.30 0.92"
+          friction="0.8 0.01 0.0001"/> <!-- sliding / torsional / rolling -->
+
+    <!-- Microrobot: modeled as a sphere with 2D sliding joints (x,y) -->
+    <body name="sphere" pos="0.05 0.05 0.10">
+      <joint name="sphere_slide_x" type="slide" axis="1 0 0" damping="0.02"/>
+      <joint name="sphere_slide_y" type="slide" axis="0 1 0" damping="0.02"/>
+      <joint name="sphere_slide_z" type="slide" axis="0 0 1" damping="0.02"/>
+      <geom name="sphere_geom" type="sphere"
+            size="0.02" mass="0.01"    
+            rgba="1 1 0 1"
+            friction="0.002 0.0005 0.0001"/> <!-- low friction to let magnetic forces dominate -->
+    </body>
+
+    <!-- Maze / boundary walls (static obstacles) -->
+    <geom name="maze_outer_north" type="box" pos="0 0.18 0.04" size="0.18 0.010 0.03"
+      rgba="0.86 0.86 0.86 1" friction="0.8 0.1 0.001" margin="0.003" contype="0" conaffinity="0"/>
+    <geom name="maze_outer_south" type="box" pos="0 -0.18 0.04" size="0.18 0.010 0.03"
+      rgba="0.86 0.86 0.86 1" friction="0.8 0.1 0.001" margin="0.003" contype="0" conaffinity="0"/>
+    <geom name="maze_outer_east"  type="box" pos="0.18 0 0.04" size="0.010 0.18 0.03"
+      rgba="0.86 0.86 0.86 1" friction="0.8 0.1 0.001" margin="0.003" contype="0" conaffinity="0"/>
+    <geom name="maze_outer_west"  type="box" pos="-0.18 0 0.04" size="0.010 0.18 0.03"
+      rgba="0.86 0.86 0.86 1" friction="0.8 0.1 0.001" margin="0.003" contype="0" conaffinity="0"/>
+
+    <!-- Goal position for RL (green sphere + site marker for easy access in Python) -->
+    <body name="target" pos="0.06 0.06 0.12" mocap="true">
+      <geom name="target_geom" type="sphere" size="0.015"
+            rgba="0 1 0 1" contype="0" conaffinity="0"/> <!-- non-colliding visual goal -->
+      <site name="target_site" pos="0 0 0" size="0.018" rgba="0 1 0 1"/> <!-- used to read target pose -->
+    </body>
+
+    <!-- Scanner frame: purely visual box outlines (no collision) -->
+    <geom name="scanner_frame_n" type="box" pos="0 0.34 0.13" size="0.36 0.02 0.12"
+          rgba="0.15 0.15 0.15 0.08" contype="0" conaffinity="0"/>
+    <geom name="scanner_frame_s" type="box" pos="0 -0.34 0.13" size="0.36 0.02 0.12"
+          rgba="0.15 0.15 0.15 0.08" contype="0" conaffinity="0"/>
+    <geom name="scanner_frame_e" type="box" pos="0.34 0 0.13" size="0.02 0.36 0.12"
+          rgba="0.15 0.15 0.15 0.08" contype="0" conaffinity="0"/>
+    <geom name="scanner_frame_w" type="box" pos="-0.34 0 0.13" size="0.02 0.36 0.12"
+          rgba="0.15 0.15 0.15 0.08" contype="0" conaffinity="0"/>
+
+    <!-- Selection coils (SEL_*): coil geometry for visualization; sites mark coil centers -->
+    <body name="sel_x_neg" pos="-0.30 0 0.10">
+      <!-- Capsules approximate a circular coil ring -->
+      <geom type="capsule" fromto="0 0.0800 0   0 0.0566 0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0566 0.0566   0 0 0.0800" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.0800   0 -0.0566 0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0566 0.0566   0 -0.0800 0" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0800 0   0 -0.0566 -0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0566 -0.0566   0 0 -0.0800" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.0800   0 0.0566 -0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0566 -0.0566   0 0.0800 0" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <site name="sel_x_neg_center" pos="0 0 0" size="0.010" rgba="0 0 1 1"/> <!-- coil center reference -->
+    </body>
+
+    <body name="sel_x_pos" pos="0.30 0 0.10">
+      <geom type="capsule" fromto="0 0.0800 0   0 0.0566 0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0566 0.0566   0 0 0.0800" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.0800   0 -0.0566 0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0566 0.0566   0 -0.0800 0" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0800 0   0 -0.0566 -0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0566 -0.0566   0 0 -0.0800" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.0800   0 0.0566 -0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0566 -0.0566   0 0.0800 0" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <site name="sel_x_pos_center" pos="0 0 0" size="0.010" rgba="0 0 1 1"/>
+    </body>
+
+    <body name="sel_y_neg" pos="0 -0.30 0.10">
+      <geom type="capsule" fromto="0.0800 0 0   0.0566 0 0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0 0.0566   0 0 0.0800" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.0800   -0.0566 0 0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0 0.0566   -0.0800 0 0" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0800 0 0   -0.0566 0 -0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0 -0.0566   0 0 -0.0800" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.0800   0.0566 0 -0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0 -0.0566   0.0800 0 0" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <site name="sel_y_neg_center" pos="0 0 0" size="0.010" rgba="0 0 1 1"/>
+    </body>
+
+    <body name="sel_y_pos" pos="0 0.30 0.10">
+      <geom type="capsule" fromto="0.0800 0 0   0.0566 0 0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0 0.0566   0 0 0.0800" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.0800   -0.0566 0 0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0 0.0566   -0.0800 0 0" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0800 0 0   -0.0566 0 -0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0 -0.0566   0 0 -0.0800" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.0800   0.0566 0 -0.0566" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0 -0.0566   0.0800 0 0" size="0.0065" rgba="0.10 0.45 1.00 0.60" contype="0" conaffinity="0"/>
+      <site name="sel_y_pos_center" pos="0 0 0" size="0.010" rgba="0 0 1 1"/>
+    </body>
+
+    <!-- Z selection coils: above/below the workspace (visual only) -->
+    <body name="sel_z_neg" pos="0 0 -0.14">
+      <geom type="capsule" fromto="0.0800 0 0   0.0566 0.0566 0" size="0.0065" rgba="0.20 0.85 0.35 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0.0566 0   0 0.0800 0" size="0.0065" rgba="0.20 0.85 0.35 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0800 0   -0.0566 0.0566 0" size="0.0065" rgba="0.20 0.85 0.35 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0.0566 0   -0.0800 0 0" size="0.0065" rgba="0.20 0.85 0.35 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0800 0 0   -0.0566 -0.0566 0" size="0.0065" rgba="0.20 0.85 0.35 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 -0.0566 0   0 -0.0800 0" size="0.0065" rgba="0.20 0.85 0.35 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0800 0   0.0566 -0.0566 0" size="0.0065" rgba="0.20 0.85 0.35 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 -0.0566 0   0.0800 0 0" size="0.0065" rgba="0.20 0.85 0.35 0.60" contype="0" conaffinity="0"/>
+      <site name="sel_z_neg_center" pos="0 0 0" size="0.010" rgba="0 1 0 1"/>
+    </body>
+
+    <body name="sel_z_pos" pos="0 0 0.32">
+      <geom type="capsule" fromto="0.0800 0 0   0.0566 0.0566 0" size="0.0065" rgba="0.85 0.25 0.25 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0.0566 0   0 0.0800 0" size="0.0065" rgba="0.85 0.25 0.25 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0800 0   -0.0566 0.0566 0" size="0.0065" rgba="0.85 0.25 0.25 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0.0566 0   -0.0800 0 0" size="0.0065" rgba="0.85 0.25 0.25 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0800 0 0   -0.0566 -0.0566 0" size="0.0065" rgba="0.85 0.25 0.25 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 -0.0566 0   0 -0.0800 0" size="0.0065" rgba="0.85 0.25 0.25 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0800 0   0.0566 -0.0566 0" size="0.0065" rgba="0.85 0.25 0.25 0.60" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 -0.0566 0   0.0800 0 0" size="0.0065" rgba="0.85 0.25 0.25 0.60" contype="0" conaffinity="0"/>
+      <site name="sel_z_pos_center" pos="0 0 0" size="0.010" rgba="1 0 0 1"/>
+    </body>
+
+    <!-- Drive coils (DRV_*): produce time-varying fields in your controller (visual + center sites) -->
+    <body name="drv_x_neg" pos="-0.26 0 0.10">
+      <geom type="capsule" fromto="0 0.0800 0   0 0.0566 0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0566 0.0566   0 0 0.0800" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.0800   0 -0.0566 0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0566 0.0566   0 -0.0800 0" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0800 0   0 -0.0566 -0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0566 -0.0566   0 0 -0.0800" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.0800   0 0.0566 -0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0566 -0.0566   0 0.0800 0" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <site name="drv_x_neg_center" pos="0 0 0" size="0.010" rgba="1 0 0 1"/>
+    </body>
+
+    <body name="drv_x_pos" pos="0.26 0 0.10">
+      <geom type="capsule" fromto="0 0.0800 0   0 0.0566 0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0566 0.0566   0 0 0.0800" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.0800   0 -0.0566 0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0566 0.0566   0 -0.0800 0" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0800 0   0 -0.0566 -0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0566 -0.0566   0 0 -0.0800" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.0800   0 0.0566 -0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0566 -0.0566   0 0.0800 0" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <site name="drv_x_pos_center" pos="0 0 0" size="0.010" rgba="1 0 0 1"/>
+    </body>
+
+    <body name="drv_y_neg" pos="0 -0.26 0.10">
+      <geom type="capsule" fromto="0.0800 0 0   0.0566 0 0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0 0.0566   0 0 0.0800" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.0800   -0.0566 0 0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0 0.0566   -0.0800 0 0" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0800 0 0   -0.0566 0 -0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0 -0.0566   0 0 -0.0800" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.0800   0.0566 0 -0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0 -0.0566   0.0800 0 0" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <site name="drv_y_neg_center" pos="0 0 0" size="0.010" rgba="1 0 0 1"/>
+    </body>
+
+    <body name="drv_y_pos" pos="0 0.26 0.10">
+      <geom type="capsule" fromto="0.0800 0 0   0.0566 0 0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0 0.0566   0 0 0.0800" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.0800   -0.0566 0 0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0 0.0566   -0.0800 0 0" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0800 0 0   -0.0566 0 -0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0566 0 -0.0566   0 0 -0.0800" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.0800   0.0566 0 -0.0566" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0566 0 -0.0566   0.0800 0 0" size="0.0055" rgba="1.00 0.30 0.30 0.55" contype="0" conaffinity="0"/>
+      <site name="drv_y_pos_center" pos="0 0 0" size="0.010" rgba="1 0 0 1"/>
+    </body>
+
+    <!-- Z drive coils (above/below) -->
+    <body name="drv_z_neg" pos="0 0 -0.06">
+      <geom type="capsule" fromto="0.0900 0 0   0.0636 0.0636 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0636 0.0636 0   0 0.0900 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0900 0   -0.0636 0.0636 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0636 0.0636 0   -0.0900 0 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0900 0 0   -0.0636 -0.0636 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0636 -0.0636 0   0 -0.0900 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0900 0   0.0636 -0.0636 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0636 -0.0636 0   0.0900 0 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <site name="drv_z_neg_center" pos="0 0 0" size="0.010" rgba="0.2 0.6 1 1"/>
+    </body>
+
+    <body name="drv_z_pos" pos="0 0 0.24">
+      <geom type="capsule" fromto="0.0900 0 0   0.0636 0.0636 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0636 0.0636 0   0 0.0900 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.0900 0   -0.0636 0.0636 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0636 0.0636 0   -0.0900 0 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0900 0 0   -0.0636 -0.0636 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="-0.0636 -0.0636 0   0 -0.0900 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.0900 0   0.0636 -0.0636 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0.0636 -0.0636 0   0.0900 0 0" size="0.0055" rgba="0.25 0.55 1.00 0.55" contype="0" conaffinity="0"/>
+      <site name="drv_z_pos_center" pos="0 0 0" size="0.010" rgba="0.2 0.6 1 1"/>
+    </body>
+
+    <!-- Receive coil / sensing ring (visual only; can be used as reference for MPI signal model) -->
+    <body name="rx_ring" pos="0 0 0.10">
+      <geom type="capsule" fromto="0 0.12 0   0 0.085 0.085" size="0.0045" rgba="1.0 0.85 0.15 0.45" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.085 0.085   0 0 0.12" size="0.0045" rgba="1.0 0.85 0.15 0.45" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 0.12   0 -0.085 0.085" size="0.0045" rgba="1.0 0.85 0.15 0.45" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.085 0.085   0 -0.12 0" size="0.0045" rgba="1.0 0.85 0.15 0.45" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.12 0   0 -0.085 -0.085" size="0.0045" rgba="1.0 0.85 0.15 0.45" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 -0.085 -0.085   0 0 -0.12" size="0.0045" rgba="1.0 0.85 0.15 0.45" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0 -0.12   0 0.085 -0.085" size="0.0045" rgba="1.0 0.85 0.15 0.45" contype="0" conaffinity="0"/>
+      <geom type="capsule" fromto="0 0.085 -0.085   0 0.12 0" size="0.0045" rgba="1.0 0.85 0.15 0.45" contype="0" conaffinity="0"/>
+    </body>
+
+    <!-- FFP marker: "field-free point" proxy object (moved by controller for visualization/debug) -->
+    <body name="ffp_marker" pos="0 0 0.03">
+      <joint name="ffp_slide_x" type="slide" axis="1 0 0"/>  <!-- allow moving marker in x -->
+      <joint name="ffp_slide_y" type="slide" axis="0 1 0"/>  <!-- allow moving marker in y -->
+      <joint name="ffp_slide_z" type="slide" axis="0 0 1"/>  <!-- allow moving marker in z -->
+      <geom name="ffp_geom" type="sphere" size="0.010" rgba="1 0 0 1"
+            contype="0" conaffinity="0"/> <!-- visual only -->
+    </body>
+
+  </worldbody>
+</mujoco>

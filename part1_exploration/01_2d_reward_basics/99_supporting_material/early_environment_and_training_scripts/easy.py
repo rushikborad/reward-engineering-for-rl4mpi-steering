@@ -1,0 +1,664 @@
+import argparse
+import os
+import time
+import numpy as np
+import mujoco
+import mujoco.viewer
+import gymnasium as gym
+from gymnasium import spaces
+
+MU0 = 4e-7 * np.pi
+XML_PATH = str(__import__("pathlib").Path(__file__).resolve().parent / "../../p1_dense_reward_2d/environment/easy.xml")
+
+Z_REF = 0.03
+
+COIL_RADIUS = 0.08
+N_SEGMENTS = 10
+
+N_TURNS_SEL = 600
+N_TURNS_DRV = 200
+
+I_SEL_X = 300.0
+I_SEL_Y = 300.0
+I_SEL_Z = 300.0
+
+PARTICLE_RADIUS = 0.02
+CHI = 5.0
+ETA = 0.001
+A_MAX = 50.0
+
+DT = 0.002
+ITERATIONS = 200
+
+FFP_XY_CLIP = 0.30
+FFP_SMOOTH_ALPHA = 0.85
+FFP_JAC_EPS = 2e-3
+
+RX_RADIUS = 0.12
+N_TURNS_RX = 200
+RX_AXIS = np.array([0.0, 0.0, 1.0], dtype=float)
+
+M_SAT = 1.0e-6
+M_K = 25.0
+
+# world bounds check (maze centered around 0,0)
+MAZE_LIMIT = 0.17
+TARGET_THRESH = 0.02
+
+# --- NEW: easy spawn near target but NOT inside success threshold ---
+SPAWN_MIN_DIST = 0.065   # must be > TARGET_THRESH (0.02), so not instant success
+SPAWN_MAX_DIST = 0.085   # still easy
+SPAWN_MARGIN = 0.02      # keep away from outer wall
+
+
+def circular_coil_B(point, center, axis, radius, current, n_segments=N_SEGMENTS):
+    point = np.asarray(point, dtype=float)
+    center = np.asarray(center, dtype=float)
+    axis = np.asarray(axis, dtype=float)
+    axis = axis / (np.linalg.norm(axis) + 1e-12)
+
+    if abs(axis[2]) < 0.9:
+        tmp = np.array([0.0, 0.0, 1.0])
+    else:
+        tmp = np.array([0.0, 1.0, 0.0])
+
+    e1 = np.cross(axis, tmp)
+    e1 /= (np.linalg.norm(e1) + 1e-12)
+    e2 = np.cross(axis, e1)
+
+    phis = np.linspace(0.0, 2.0 * np.pi, n_segments, endpoint=False)
+    dphi = 2.0 * np.pi / n_segments
+
+    B = np.zeros(3, dtype=float)
+    pref = MU0 * current / (4.0 * np.pi)
+
+    for phi in phis:
+        r_curr = center + radius * (np.cos(phi) * e1 + np.sin(phi) * e2)
+        r_next = center + radius * (np.cos(phi + dphi) * e1 + np.sin(phi + dphi) * e2)
+        dl = r_next - r_curr
+        r_vec = point - r_curr
+        r_norm = np.linalg.norm(r_vec)
+        if r_norm < 1e-6:
+            continue
+        B += pref * np.cross(dl, r_vec) / (r_norm ** 3)
+
+    return B
+
+
+def compute_B_total(point, data, site_ids, coil_axes, currents):
+    B_total = np.zeros(3, dtype=float)
+    for name, site_id in site_ids.items():
+        I = float(currents.get(name, 0.0))
+        if abs(I) < 1e-12:
+            continue
+        turns = N_TURNS_SEL if name.startswith("sel_") else N_TURNS_DRV
+        I_eff = I * turns
+        center = data.site_xpos[site_id].copy()
+        axis = coil_axes[name]
+        B_total += circular_coil_B(point, center, axis, COIL_RADIUS, I_eff)
+    return B_total
+
+
+def selection_only(currents):
+    out = {}
+    for k, v in currents.items():
+        out[k] = v if k.startswith("sel_") else 0.0
+    return out
+
+
+def drive_only(currents):
+    out = {}
+    for k, v in currents.items():
+        out[k] = v if k.startswith("drv_") else 0.0
+    return out
+
+
+def ffp_from_currents_xy(data, site_ids, coil_axes, currents, eps=FFP_JAC_EPS, z=Z_REF):
+    cur_sel = selection_only(currents)
+    cur_drv = drive_only(currents)
+
+    B0_drv = compute_B_total(np.array([0.0, 0.0, z], float), data, site_ids, coil_axes, cur_drv)
+
+    def Bsel_xy(x, y):
+        return compute_B_total(np.array([x, y, z], float), data, site_ids, coil_axes, cur_sel)
+
+    Bpx = Bsel_xy(+eps, 0.0)
+    Bmx = Bsel_xy(-eps, 0.0)
+    Bpy = Bsel_xy(0.0, +eps)
+    Bmy = Bsel_xy(0.0, -eps)
+
+    dBdx = (Bpx - Bmx) / (2.0 * eps)
+    dBdy = (Bpy - Bmy) / (2.0 * eps)
+
+    J = np.column_stack([dBdx, dBdy])
+    JTJ = J.T @ J
+    rhs = -(J.T @ B0_drv)
+
+    reg = 1e-10 * np.eye(2)
+    xy = np.linalg.solve(JTJ + reg, rhs)
+
+    xy[0] = float(np.clip(xy[0], -FFP_XY_CLIP, FFP_XY_CLIP))
+    xy[1] = float(np.clip(xy[1], -FFP_XY_CLIP, FFP_XY_CLIP))
+
+    B_at = compute_B_total(np.array([xy[0], xy[1], z], float), data, site_ids, coil_axes, currents)
+    return xy.astype(float), B_at
+
+
+def grad_B2_3d(point, data, site_ids, coil_axes, currents, eps=2e-3):
+    p = np.asarray(point, dtype=float)
+
+    def B2(at):
+        B = compute_B_total(at, data, site_ids, coil_axes, currents)
+        return float(B @ B)
+
+    g = np.zeros(3, dtype=float)
+    for i in range(3):
+        dp = np.zeros(3, dtype=float)
+        dp[i] = eps
+        g[i] = (B2(p + dp) - B2(p - dp)) / (2.0 * eps)
+    return g
+
+
+def compute_magnetic_force(ball_pos, ball_vel, mass, data, site_ids, coil_axes, currents):
+    V = (4.0 / 3.0) * np.pi * (PARTICLE_RADIUS ** 3)
+    Kphys = (CHI * V) / MU0
+    gB2 = grad_B2_3d(ball_pos, data, site_ids, coil_axes, currents, eps=2e-3)
+    F_mag = 0.5 * Kphys * gB2
+    F_mag[2] = 0.0
+
+    stokes_c = 6.0 * np.pi * ETA * PARTICLE_RADIUS
+    F_drag = -stokes_c * ball_vel
+    F_drag[2] = 0.0
+
+    F = F_mag + F_drag
+    F_max = mass * A_MAX
+    n = float(np.linalg.norm(F))
+    if n > F_max:
+        F *= F_max / (n + 1e-12)
+    return F, gB2
+
+
+def magnetic_moment_from_B(B):
+    Bn = float(np.linalg.norm(B))
+    if Bn < 1e-12:
+        return np.zeros(3, dtype=float)
+    u = B / Bn
+    mag = float(M_SAT * np.tanh(M_K * Bn))
+    return mag * u
+
+
+def rx_sensitivity_B(point, rx_center, rx_axis=RX_AXIS):
+    I_eff = 1.0 * float(N_TURNS_RX)
+    return circular_coil_B(point, rx_center, rx_axis, RX_RADIUS, I_eff)
+
+
+class MPIScannerEnv(gym.Env):
+    metadata = {"render_modes": ["human", "none"], "render_fps": 60}
+
+    def __init__(self, render_mode="none", frame_skip=2, max_steps=300, drive_current_max=240.0):
+        super().__init__()
+        self.render_mode = render_mode
+        self.frame_skip = int(frame_skip)
+        self.max_steps = int(max_steps)
+        self.drive_current_max = float(drive_current_max)
+
+        self.model = mujoco.MjModel.from_xml_path(XML_PATH)
+        self.data = mujoco.MjData(self.model)
+        self.model.opt.timestep = float(DT)
+        self.model.opt.iterations = int(ITERATIONS)
+
+        self.sphere_body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "sphere")
+        self.target_body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "target")
+        self.rx_body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "rx_ring")
+
+        self.sphere_mass = float(self.model.body_mass[self.sphere_body_id])
+
+        # Slide joints move relative to this base, so we convert world spawn -> qpos using this.
+        self.sphere_base_xy = self.model.body_pos[self.sphere_body_id][:2].copy()
+
+        self.j_sx = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "sphere_slide_x")
+        self.j_sy = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "sphere_slide_y")
+        self.qadr_sx = int(self.model.jnt_qposadr[self.j_sx])
+        self.qadr_sy = int(self.model.jnt_qposadr[self.j_sy])
+        self.dof_sx = int(self.model.jnt_dofadr[self.j_sx])
+        self.dof_sy = int(self.model.jnt_dofadr[self.j_sy])
+
+        self.jx = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "ffp_slide_x")
+        self.jy = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "ffp_slide_y")
+        self.jz = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "ffp_slide_z")
+        self.qadr_x = int(self.model.jnt_qposadr[self.jx])
+        self.qadr_y = int(self.model.jnt_qposadr[self.jy])
+        self.qadr_z = int(self.model.jnt_qposadr[self.jz])
+
+        self.site_ids = {
+            "sel_x_neg": mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "sel_x_neg_center"),
+            "sel_x_pos": mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "sel_x_pos_center"),
+            "sel_y_neg": mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "sel_y_neg_center"),
+            "sel_y_pos": mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "sel_y_pos_center"),
+            "sel_z_neg": mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "sel_z_neg_center"),
+            "sel_z_pos": mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "sel_z_pos_center"),
+            "drv_x_neg": mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "drv_x_neg_center"),
+            "drv_x_pos": mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "drv_x_pos_center"),
+            "drv_y_neg": mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "drv_y_neg_center"),
+            "drv_y_pos": mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "drv_y_pos_center"),
+            "drv_z_neg": mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "drv_z_neg_center"),
+            "drv_z_pos": mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "drv_z_pos_center"),
+        }
+
+        self.coil_axes = {
+            "sel_x_neg": np.array([1.0, 0.0, 0.0]),
+            "sel_x_pos": np.array([1.0, 0.0, 0.0]),
+            "sel_y_neg": np.array([0.0, 1.0, 0.0]),
+            "sel_y_pos": np.array([0.0, 1.0, 0.0]),
+            "sel_z_neg": np.array([0.0, 0.0, 1.0]),
+            "sel_z_pos": np.array([0.0, 0.0, 1.0]),
+            "drv_x_neg": np.array([1.0, 0.0, 0.0]),
+            "drv_x_pos": np.array([1.0, 0.0, 0.0]),
+            "drv_y_neg": np.array([0.0, 1.0, 0.0]),
+            "drv_y_pos": np.array([0.0, 1.0, 0.0]),
+            "drv_z_neg": np.array([0.0, 0.0, 1.0]),
+            "drv_z_pos": np.array([0.0, 0.0, 1.0]),
+        }
+
+        self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(2,), dtype=np.float32)
+
+        obs_dim = 2 + 2 + 2 + 2 + 1 + 2
+        self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(obs_dim,), dtype=np.float32)
+
+        self.viewer = None
+
+        self.I_drive_x = 0.0
+        self.I_drive_y = 0.0
+        self.ffp_xy = np.zeros(2, dtype=float)
+        self.ffp_vis = np.zeros(2, dtype=float)
+
+        self.prev_flux = 0.0
+        self.prev_t = 0.0
+        self.u_rx = 0.0
+
+        self.steps = 0
+        self._target_xy = np.zeros(2, dtype=float)
+        self._prev_dist = None
+        self._prev_action = np.zeros(2, dtype=float)
+
+        mujoco.mj_forward(self.model, self.data)
+
+    def _currents_from_action(self, action):
+        ax = float(np.clip(action[0], -1.0, 1.0))
+        ay = float(np.clip(action[1], -1.0, 1.0))
+        self.I_drive_x = ax * self.drive_current_max
+        self.I_drive_y = ay * self.drive_current_max
+
+        currents = {
+            "sel_x_neg": +I_SEL_X, "sel_x_pos": -I_SEL_X,
+            "sel_y_neg": +I_SEL_Y, "sel_y_pos": -I_SEL_Y,
+            "sel_z_neg": +I_SEL_Z, "sel_z_pos": -I_SEL_Z,
+            "drv_x_neg": self.I_drive_x, "drv_x_pos": self.I_drive_x,
+            "drv_y_neg": self.I_drive_y, "drv_y_pos": self.I_drive_y,
+            "drv_z_neg": 0.0, "drv_z_pos": 0.0,
+        }
+        return currents
+
+    def _get_ball_state(self):
+        p = self.data.xpos[self.sphere_body_id]
+        x = float(p[0])
+        y = float(p[1])
+        vx = float(self.data.qvel[self.dof_sx])
+        vy = float(self.data.qvel[self.dof_sy])
+        return np.array([x, y], dtype=float), np.array([vx, vy], dtype=float)
+
+    def _get_target_xy(self):
+        p = self.data.xpos[self.target_body_id]
+        return np.array([float(p[0]), float(p[1])], dtype=float)
+
+    def _compute_rx_signal(self, currents):
+        rx_center = self.data.xpos[self.rx_body_id].copy()
+        ball_pos = self.data.xpos[self.sphere_body_id].copy()
+        B_ball = compute_B_total(ball_pos, self.data, self.site_ids, self.coil_axes, currents)
+        m = magnetic_moment_from_B(B_ball)
+        B_rx = rx_sensitivity_B(ball_pos, rx_center, RX_AXIS)
+        flux = float(np.dot(m, B_rx))
+        t_now = float(self.data.time)
+        dt_sig = t_now - self.prev_t
+        u = 0.0
+        if dt_sig > 1e-12:
+            u = -(flux - self.prev_flux) / dt_sig
+        self.prev_flux = flux
+        self.prev_t = t_now
+        self.u_rx = float(u)
+        return float(flux), float(u)
+
+    def _obs(self):
+        ball_xy, ball_v = self._get_ball_state()
+        rel = self._target_xy - ball_xy
+        obs = np.array([
+            ball_xy[0], ball_xy[1],
+            ball_v[0], ball_v[1],
+            self.ffp_vis[0], self.ffp_vis[1],
+            rel[0], rel[1],
+            self.u_rx,
+            self.I_drive_x / self.drive_current_max,
+            self.I_drive_y / self.drive_current_max,
+        ], dtype=np.float32)
+        return obs
+
+    def _sample_spawn_near_target_not_success(self, target_xy):
+        # sample within a ring: [SPAWN_MIN_DIST, SPAWN_MAX_DIST]
+        for _ in range(200):
+            dx = float(self.np_random.uniform(-SPAWN_MAX_DIST, SPAWN_MAX_DIST))
+            dy = float(self.np_random.uniform(-SPAWN_MAX_DIST, SPAWN_MAX_DIST))
+            d = float(np.hypot(dx, dy))
+            if d < SPAWN_MIN_DIST or d > SPAWN_MAX_DIST:
+                continue
+            x = float(target_xy[0] + dx)
+            y = float(target_xy[1] + dy)
+
+            # keep away from walls so we don't immediately terminate
+            x = float(np.clip(x, -MAZE_LIMIT + SPAWN_MARGIN, MAZE_LIMIT - SPAWN_MARGIN))
+            y = float(np.clip(y, -MAZE_LIMIT + SPAWN_MARGIN, MAZE_LIMIT - SPAWN_MARGIN))
+
+            # ensure still not inside success threshold after clipping
+            if float(np.hypot(x - target_xy[0], y - target_xy[1])) >= SPAWN_MIN_DIST:
+                return x, y
+
+        # fallback if something weird happens
+        return float(target_xy[0] + SPAWN_MIN_DIST), float(target_xy[1])
+
+    def reset(self, seed=None, options=None):
+        super().reset(seed=seed)
+
+        self.data = mujoco.MjData(self.model)
+        self.model.opt.timestep = float(DT)
+        self.model.opt.iterations = int(ITERATIONS)
+
+        # FFP marker
+        self.data.qpos[self.qadr_x] = 0.0
+        self.data.qpos[self.qadr_y] = 0.0
+        self.data.qpos[self.qadr_z] = float(Z_REF)
+
+        self.data.qvel[:] = 0.0
+        self.I_drive_x = 0.0
+        self.I_drive_y = 0.0
+        self.ffp_xy[:] = 0.0
+        self.ffp_vis[:] = 0.0
+
+        mujoco.mj_forward(self.model, self.data)
+
+        # target in WORLD
+        self._target_xy = self._get_target_xy()
+
+        # --- NEW: spawn near target but not at target ---
+        spawn_world_x, spawn_world_y = self._sample_spawn_near_target_not_success(self._target_xy)
+
+        # Convert world spawn -> joint qpos (relative to sphere base pos)
+        self.data.qpos[self.qadr_sx] = float(spawn_world_x) - float(self.sphere_base_xy[0])
+        self.data.qpos[self.qadr_sy] = float(spawn_world_y) - float(self.sphere_base_xy[1])
+        self.data.qvel[:] = 0.0
+
+        mujoco.mj_forward(self.model, self.data)
+
+        self.prev_flux = 0.0
+        self.prev_t = float(self.data.time)
+        self.u_rx = 0.0
+        self.steps = 0
+
+        currents = self._currents_from_action(np.array([0.0, 0.0], dtype=np.float32))
+        ffp_cmd, _ = ffp_from_currents_xy(self.data, self.site_ids, self.coil_axes, currents, z=Z_REF)
+        self.ffp_xy = ffp_cmd.copy()
+        self.ffp_vis = ffp_cmd.copy()
+        self._compute_rx_signal(currents)
+
+        ball_xy, _ = self._get_ball_state()
+        self._prev_dist = float(np.linalg.norm(self._target_xy - ball_xy))
+        self._prev_action[:] = 0.0
+
+        return self._obs(), {}
+
+    def step(self, action):
+        self.steps += 1
+        action = np.asarray(action, dtype=np.float32)
+        currents = self._currents_from_action(action)
+
+        ffp_cmd, B_ffp = ffp_from_currents_xy(self.data, self.site_ids, self.coil_axes, currents, z=Z_REF)
+        self.ffp_xy = ffp_cmd.copy()
+        self.ffp_vis = (1.0 - FFP_SMOOTH_ALPHA) * self.ffp_vis + FFP_SMOOTH_ALPHA * self.ffp_xy
+
+        for _ in range(self.frame_skip):
+            ball_pos_pre = self.data.xpos[self.sphere_body_id].copy()
+            vx_pre = float(self.data.qvel[self.dof_sx])
+            vy_pre = float(self.data.qvel[self.dof_sy])
+            ball_vel_pre = np.array([vx_pre, vy_pre, 0.0], dtype=float)
+
+            F, _ = compute_magnetic_force(
+                ball_pos_pre, ball_vel_pre, self.sphere_mass,
+                self.data, self.site_ids, self.coil_axes, currents
+            )
+
+            self.data.qfrc_applied[:] = 0.0
+            self.data.qfrc_applied[self.dof_sx] = float(F[0])
+            self.data.qfrc_applied[self.dof_sy] = float(F[1])
+
+            mujoco.mj_step(self.model, self.data)
+
+        # update FFP marker position for visualization
+        self.data.qpos[self.qadr_x] = float(self.ffp_vis[0])
+        self.data.qpos[self.qadr_y] = float(self.ffp_vis[1])
+        self.data.qpos[self.qadr_z] = float(Z_REF)
+        mujoco.mj_forward(self.model, self.data)
+
+        self._compute_rx_signal(currents)
+
+        ball_xy, ball_v = self._get_ball_state()
+        dist = float(np.linalg.norm(self._target_xy - ball_xy))
+
+        out_of_bounds = (abs(ball_xy[0]) > MAZE_LIMIT) or (abs(ball_xy[1]) > MAZE_LIMIT)
+        success = dist < TARGET_THRESH
+        timeout = self.steps >= self.max_steps
+
+        progress = float(self._prev_dist - dist)
+        self._prev_dist = dist
+
+        act_pen = float(action[0] * action[0] + action[1] * action[1])
+        smooth_pen = float(np.sum((action.astype(float) - self._prev_action) ** 2))
+        self._prev_action = action.astype(float).copy()
+
+        vel_pen = float(ball_v[0] * ball_v[0] + ball_v[1] * ball_v[1])
+
+        reward = 10.0 * progress
+        reward -= 0.02 * act_pen
+        reward -= 0.01 * smooth_pen
+        reward -= 0.002 * vel_pen
+
+        if success:
+            reward += 50.0
+        if out_of_bounds:
+            reward -= 50.0
+
+        terminated = bool(success or out_of_bounds)
+        truncated = bool((not terminated) and timeout)
+
+        info = {
+            "dist": dist,
+            "progress": progress,
+            "success": success,
+            "out_of_bounds": out_of_bounds,
+            "I_drive_x": self.I_drive_x,
+            "I_drive_y": self.I_drive_y,
+            "ffp_xy": self.ffp_vis.copy(),
+            "|B@FFP|": float(np.linalg.norm(B_ffp)),
+            "u_rx": float(self.u_rx),
+            "ball_xy_world": ball_xy.copy(),
+            "target_xy_world": self._target_xy.copy(),
+        }
+
+        if self.render_mode == "human":
+            self.render()
+
+        return self._obs(), float(reward), terminated, truncated, info
+
+    def render(self):
+        if self.viewer is None:
+            self.viewer = mujoco.viewer.launch_passive(self.model, self.data)
+            try:
+                self.viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_SITES] = 0
+            except Exception:
+                pass
+        self.viewer.sync()
+
+    def close(self):
+        if self.viewer is not None:
+            try:
+                self.viewer.close()
+            except Exception:
+                pass
+        self.viewer = None
+
+
+def make_env(render_mode, frameskip, maxsteps, drive_max):
+    def _thunk():
+        return MPIScannerEnv(render_mode=render_mode, frame_skip=frameskip, max_steps=maxsteps, drive_current_max=drive_max)
+    return _thunk
+
+
+def train_ppo(total_timesteps, log_dir, frameskip, maxsteps, drive_max, seed, save_path):
+    from stable_baselines3 import PPO
+    from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor
+    from stable_baselines3.common.logger import configure
+    from stable_baselines3.common.callbacks import BaseCallback
+
+    os.makedirs(log_dir, exist_ok=True)
+
+    env = DummyVecEnv([make_env("none", frameskip, maxsteps, drive_max)])
+    env = VecMonitor(env)
+
+    class PrintAndLogCallback(BaseCallback):
+        def __init__(self, print_every_steps=5000):
+            super().__init__()
+            self.print_every_steps = int(print_every_steps)
+            self.last_print = 0
+            self.last_time = time.time()
+            self.ep_success = []
+            self.ep_dist_end = []
+
+        def _on_step(self) -> bool:
+            infos = self.locals.get("infos", [])
+            dones = self.locals.get("dones", None)
+
+            if infos:
+                for info in infos:
+                    if isinstance(info, dict) and "dist" in info:
+                        self.logger.record("custom/dist", float(info["dist"]))
+                        self.logger.record("custom/u_rx", float(info.get("u_rx", 0.0)))
+                        self.logger.record("custom/B_ffp_norm", float(info.get("|B@FFP|", 0.0)))
+
+            if dones is not None and infos:
+                for d, info in zip(dones, infos):
+                    if d and isinstance(info, dict):
+                        self.ep_success.append(1.0 if info.get("success", False) else 0.0)
+                        self.ep_dist_end.append(float(info.get("dist", np.nan)))
+
+            if (self.num_timesteps - self.last_print) >= self.print_every_steps:
+                now = time.time()
+                dt = max(1e-9, now - self.last_time)
+                sps = float(self.print_every_steps) / dt
+                self.last_time = now
+                self.last_print = self.num_timesteps
+
+                succ_rate = float(np.mean(self.ep_success[-50:])) if len(self.ep_success) > 0 else 0.0
+                dist_mean = float(np.nanmean(self.ep_dist_end[-50:])) if len(self.ep_dist_end) > 0 else float("nan")
+
+                print(
+                    f"steps={self.num_timesteps} sps={sps:.1f} "
+                    f"success_rate(50)={succ_rate:.2f} mean_final_dist(50)={dist_mean:.3f}",
+                    flush=True
+                )
+
+            return True
+
+    model = PPO(
+        "MlpPolicy",
+        env,
+        verbose=1,
+        seed=seed,
+        n_steps=256,
+        batch_size=256,
+        gae_lambda=0.95,
+        gamma=0.99,
+        n_epochs=5,
+        learning_rate=3e-4,
+        clip_range=0.2,
+        ent_coef=0.0,
+        vf_coef=0.5,
+        max_grad_norm=0.5,
+        tensorboard_log=log_dir,
+        device="auto",
+    )
+
+    new_logger = configure(log_dir, ["stdout", "csv", "tensorboard"])
+    model.set_logger(new_logger)
+
+    cb = PrintAndLogCallback(print_every_steps=5000)
+
+    try:
+        model.learn(total_timesteps=int(total_timesteps), callback=cb, progress_bar=True)
+    except KeyboardInterrupt:
+        print("KeyboardInterrupt: saving current model...", flush=True)
+    finally:
+        model.save(save_path)
+        env.close()
+        print(f"saved_model={save_path}", flush=True)
+
+
+def play_ppo(model_path, frameskip, maxsteps, drive_max):
+    from stable_baselines3 import PPO
+
+    env = MPIScannerEnv(render_mode="human", frame_skip=frameskip, max_steps=maxsteps, drive_current_max=drive_max)
+    model = PPO.load(model_path)
+
+    obs, _ = env.reset()
+    while True:
+        action, _ = model.predict(obs, deterministic=True)
+        obs, reward, terminated, truncated, info = env.step(action)
+        env.render()
+        if terminated or truncated:
+            print(
+                f"episode_end success={info.get('success', False)} "
+                f"out_of_bounds={info.get('out_of_bounds', False)} dist={info.get('dist', None)} "
+                f"ball_xy_world={info.get('ball_xy_world', None)} target={info.get('target_xy_world', None)}",
+                flush=True
+            )
+            obs, _ = env.reset()
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--train", action="store_true")
+    p.add_argument("--play", action="store_true")
+    p.add_argument("--timesteps", type=int, default=50000)
+    p.add_argument("--frameskip", type=int, default=2)
+    p.add_argument("--maxsteps", type=int, default=500)
+    p.add_argument("--drive_max", type=float, default=240.0)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--logdir", type=str, default="ppo_logs")
+    p.add_argument("--save", type=str, default="ppo_mpi_scanner.zip")
+    p.add_argument("--load", type=str, default="ppo_mpi_scanner.zip")
+    args = p.parse_args()
+
+    if args.train:
+        train_ppo(
+            total_timesteps=args.timesteps,
+            log_dir=args.logdir,
+            frameskip=args.frameskip,
+            maxsteps=args.maxsteps,
+            drive_max=args.drive_max,
+            seed=args.seed,
+            save_path=args.save,
+        )
+    elif args.play:
+        play_ppo(args.load, frameskip=args.frameskip, maxsteps=args.maxsteps, drive_max=args.drive_max)
+    else:
+        print("Run with --train or --play", flush=True)
+
+
+if __name__ == "__main__":
+    main()

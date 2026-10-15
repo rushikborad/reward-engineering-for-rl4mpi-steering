@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.vscode/
+# Large or regenerable training output (re-created by the scripts)
+*.zip
+
+*_ckpt/
+*_ckpt*/
+*_models/
+*_models*/
+*_tb/
+*_tb*/
+tb_*/
+*_checkpoints/
+experiment*_results/
+experiment*_results_merged/
+# System information
+dxdiag.txt
+*.tfevents.*
