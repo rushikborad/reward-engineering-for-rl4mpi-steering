@@ -1,35 +1,6 @@
-"""Book-based focus-field environment with optional vessel-force terms
-(FIXED: adds the same in-workspace spawn-rejection used by Experiments 1-3
-and the corrected Experiment 5).
-
-The original analytical MPI dynamics are preserved.  The additional terms
-are explicit, configurable applied forces so their individual effects can be
-measured:
-
-  F_blood = 6*pi*eta*r*(u_blood - v) + V*grad(p)
-  F_gravity = m*a_eff
-  F_rough = -mu*N*tanh(|v|/v_eps) * v/|v|
-
-Here ``a_eff`` is the net particle acceleration after buoyancy.  It is not
-automatically set to 9.81 m/s^2 because a magnetic particle in blood may have
-near-neutral buoyancy.  All values are command-line parameters in the runner.
-
-BUG FIX (this version): the original ForceMPI3DEnv did not override reset(),
-so it inherited MPI3DBookEnv.reset() directly, which does not check whether
-the sampled spawn point lies inside WORKSPACE. With target (-2,-3,10) cm,
-sitting ~3.6 cm from FIELD_CENTER, and a 3-10 cm spawn shell around that
-target, ~16% of spawns land beyond the 10 cm workspace radius and terminate
-out-of-bounds on step 0/1, before any disturbance force can even act. This
-constant, profile-independent failure rate was masking any real effect of
-the blood/gravity/roughness forces on the previous run's results. This file
-adds the same spawn-rejection guard already used in Experiments 1-3 and the
-corrected Experiment 5.
-"""
-
 from __future__ import annotations
 import sys as _sys
 from pathlib import Path as _Path
-# make the shared modules in <repo>/environment importable (added for the repository layout)
 _ENV = _Path(__file__).resolve().parent
 _sys.path.insert(0, str(_ENV))
 
@@ -53,8 +24,6 @@ from mpi3d_focus_env import (
 
 
 class ForceMPI3DEnv(MPI3DBookEnv):
-    """MPI3DBookEnv plus configurable blood, gravity and roughness forces."""
-
     def __init__(
         self,
         *args,
@@ -75,11 +44,6 @@ class ForceMPI3DEnv(MPI3DBookEnv):
         self._last_forces = {}
 
     def reset(self, *, seed=None, options=None):
-        # FIX: reject spawn points outside the workspace, exactly as
-        # Experiment1Env / Experiment2Env / Experiment3Env / the corrected
-        # Experiment5Env already do. Without this, ~16% of episodes at this
-        # target/spawn-shell combination begin already out-of-bounds and
-        # terminate almost immediately, independent of any force profile.
         rejected = 0
         for attempt in range(200):
             observation, info = super().reset(
@@ -110,13 +74,11 @@ class ForceMPI3DEnv(MPI3DBookEnv):
         self.roughness_normal_force = max(0.0, float(roughness_normal_force_n))
 
     def _force_components(self, pos, vel):
-        # Existing book-based magnetic restoring force.
         d = pos - self.ffp
         g_b2 = 2.0 * (GRAD**2) * d
         k_phys = K_PULL / (2.0 * np.mean(GRAD**2))
         f_magnetic = -0.5 * k_phys * g_b2
 
-        # Existing Stokes resistance plus optional imposed blood-flow velocity.
         drag_scale = 6.0 * np.pi * ETA * SPHERE_R
         f_stokes = -drag_scale * vel
         f_blood_drag = drag_scale * (self.blood_velocity - vel) - f_stokes
@@ -155,8 +117,6 @@ class ForceMPI3DEnv(MPI3DBookEnv):
             parts = self._force_components(pos, vel)
             for key, value in parts.items():
                 accum[key] += value
-            # Do not double-count Stokes: blood_drag_pressure is the optional
-            # blood contribution, while stokes is the original resistance.
             force = parts["magnetic"] + parts["stokes"] + parts["blood_drag_pressure"] + parts["gravity"] + parts["roughness"]
             force_cap = MASS * A_MAX
             norm = np.linalg.norm(force)

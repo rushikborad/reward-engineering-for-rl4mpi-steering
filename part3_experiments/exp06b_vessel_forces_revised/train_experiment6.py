@@ -1,16 +1,6 @@
-"""Experiment 6: effect of blood-flow, gravity and roughness forces.
-
-The script trains baseline SAC and force-aware SAC models, then evaluates each
-model under clean, gravity-only, blood-flow/pressure-only, roughness-only and
-combined force profiles.  Force magnitudes are deliberately command-line
-parameters, because the current XML has no calibrated vessel or particle
-material data.
-"""
-
 from __future__ import annotations
 import sys as _sys
 from pathlib import Path as _Path
-# make the shared modules in <repo>/environment importable (added for the repository layout)
 _ENV = _Path(__file__).resolve().parent / "environment"
 _sys.path.insert(0, str(_ENV))
 

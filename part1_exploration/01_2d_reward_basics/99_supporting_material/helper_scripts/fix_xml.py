@@ -1,8 +1,3 @@
-"""
-Fix easy.xml — removes XML comments that are incorrectly placed
-inside opening tags (which is invalid XML syntax).
-Run this once: python fix_xml.py
-"""
 import re
 
 with open('easy.xml', 'r', encoding='utf-8') as f:
@@ -35,7 +30,6 @@ content = remove_inline_comments(content)
 with open('easy.xml', 'w', encoding='utf-8') as f:
     f.write(content)
 
-# Verify with Python's XML parser
 import xml.etree.ElementTree as ET
 try:
     ET.parse('easy.xml')

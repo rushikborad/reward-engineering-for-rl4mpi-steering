@@ -1,27 +1,3 @@
-"""
-Reinforcement learning for the 3D magnetic-microrobot steering task, using the
-EXACT potential-based dense reward from Meeting 2 (ppo_mpi_scanner.py), extended
-from 2D (ax,ay) to 3D (ax,ay,az):
-
-    r = 10*progress
-        - 0.02*(ax^2+ay^2+az^2)          # action-magnitude penalty
-        - 0.01*||action - prev_action||^2 # smoothness penalty
-        - 0.002*(vx^2+vy^2+vz^2)          # velocity penalty
-        + bonus                           # +50 success / -50 out-of-bounds
-
-    progress = prev_dist - dist           # potential Phi(s) = -dist_to_target
-    success  : dist < TARGET_THRESH (0.02 m)
-    OOB      : |x|,|y|,|z| > MAZE_LIMIT (0.17 m)
-
-Trains a PPO agent (Stable-Baselines3) to discover the path to the target on
-its own — no waypoints, no spline. The agent learns the coil->force->motion
-mapping purely from this reward.
-
-Usage:
-  py rl_train_mpi.py --steps 200000            # train
-  py rl_train_mpi.py --steps 200000 --algo sac # SAC instead of PPO
-  py rl_train_mpi.py --eval-only --model rl_mpi_ppo  # just evaluate a saved model
-"""
 import argparse
 import numpy as np
 import mujoco
@@ -29,15 +5,14 @@ import gymnasium as gym
 from gymnasium import spaces
 
 M = 0.01
-TARGET = np.array([-0.05, -0.05, 0.05])   # (-5,-5,+5) cm, matches easy_3d.xml
-TARGET_THRESH = 0.02                        # 2 cm success radius (as in Meeting 2)
-MAZE_LIMIT = 0.17                           # OOB boundary
+TARGET = np.array([-0.05, -0.05, 0.05])
+TARGET_THRESH = 0.02
+MAZE_LIMIT = 0.17
 MAX_STEPS_TRAIN = 300
 MAX_STEPS_EVAL = 500
-SPAWN_MIN = 0.07                            # min spawn distance (>=7 cm)
-SPAWN_MAX = 0.14                            # max spawn distance (<=14 cm)
+SPAWN_MIN = 0.07
+SPAWN_MAX = 0.14
 
-# reward coefficients — exactly as Meeting 2
 K_PROGRESS = 10.0
 K_ACTION   = 0.02
 K_SMOOTH   = 0.01
@@ -57,9 +32,7 @@ class MPIScanner3DEnv(gym.Env):
         self._sx = self.model.joint("sphere_slide_x").qposadr[0]
         self.rng = np.random.default_rng(seed)
 
-        # action: 3 drive "currents" in [-1,1]  (mx,my,mz)
         self.action_space = spaces.Box(-1.0, 1.0, shape=(3,), dtype=np.float32)
-        # obs: sphere pos(3), sphere vel(3), vector-to-target(3), dist(1) = 10
         high = np.full(10, np.inf, dtype=np.float32)
         self.observation_space = spaces.Box(-high, high, dtype=np.float32)
 
@@ -71,7 +44,6 @@ class MPIScanner3DEnv(gym.Env):
         v = self.rng.normal(size=3); v /= np.linalg.norm(v)
         d = self.rng.uniform(SPAWN_MIN, SPAWN_MAX)
         cand = TARGET + v * d
-        # keep inside the cage interior
         cand = np.clip(cand, -0.16, 0.16)
         return cand
 
@@ -106,7 +78,6 @@ class MPIScanner3DEnv(gym.Env):
         vel = self.data.qvel[self._sx:self._sx+3]
         dist = float(np.linalg.norm(TARGET - pos))
 
-        # ----- Meeting-2 reward, extended to 3D -----
         progress = self.prev_dist - dist
         act_pen = float(np.sum(action**2))
         smooth_pen = float(np.sum((action - self.prev_action)**2))
@@ -198,4 +169,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    

@@ -7,67 +7,54 @@ import mujoco.viewer
 import gymnasium as gym
 from gymnasium import spaces
 
-# ---- Physical / simulation constants ----
-MU0 = 4e-7 * np.pi               # vacuum permeability (for Biot–Savart & force model)
-XML_PATH = str(__import__("pathlib").Path(__file__).resolve().parent / "../../p1_dense_reward_2d/environment/easy.xml")            # MuJoCo scene definition (table, sphere, coils, target)
+MU0 = 4e-7 * np.pi
+XML_PATH = str(__import__("pathlib").Path(__file__).resolve().parent / "../../p1_dense_reward_2d/environment/easy.xml")
 
-Z_REF = 0.03                     # working plane height (ball + FFP are treated at this z)
+Z_REF = 0.03
 
-# ---- Coil geometry approximation ----
-COIL_RADIUS = 0.08               # radius of each ring coil (visual + field model)
-N_SEGMENTS = 10                  # segments used to approximate a ring with line elements
+COIL_RADIUS = 0.08
+N_SEGMENTS = 10
 
-# ---- Coil turns (used as I_eff = I * turns) ----
-N_TURNS_SEL = 600                # selection coils (static gradient field)
-N_TURNS_DRV = 200                # drive coils (agent-controlled currents)
+N_TURNS_SEL = 600
+N_TURNS_DRV = 200
 
-# ---- Selection coil currents (constant; define scanner gradient) ----
 I_SEL_X = 300.0
 I_SEL_Y = 300.0
 I_SEL_Z = 300.0
 
-# ---- Particle / microrobot parameters (force model) ----
-PARTICLE_RADIUS = 0.02           # radius used in magnetic + drag force computation
-CHI = 5.0                        # effective magnetic susceptibility
-ETA = 0.001                      # fluid viscosity for Stokes drag
-A_MAX = 50.0                     # max acceleration clamp (stabilizes sim)
+PARTICLE_RADIUS = 0.02
+CHI = 5.0
+ETA = 0.001
+A_MAX = 50.0
 
-# ---- MuJoCo solver settings (match XML timestep) ----
 DT = 0.002
 ITERATIONS = 200
 
-# ---- FFP (field-free point) estimation parameters ----
-FFP_XY_CLIP = 0.30               # clamp FFP position estimate to avoid extreme values
-FFP_SMOOTH_ALPHA = 0.85          # low-pass filter for visual FFP marker
-FFP_JAC_EPS = 2e-3               # finite-difference step for FFP Jacobian
+FFP_XY_CLIP = 0.30
+FFP_SMOOTH_ALPHA = 0.85
+FFP_JAC_EPS = 2e-3
 
-# ---- RX (receive coil) parameters: creates a "sensor-like" signal ----
 RX_RADIUS = 0.12
 N_TURNS_RX = 200
 RX_AXIS = np.array([0.0, 0.0, 1.0], dtype=float)
 
-# ---- Magnetic moment model (saturating response to B) ----
-M_SAT = 1.0e-6                   # saturation dipole magnitude
-M_K = 25.0                       # steepness of tanh saturation vs |B|
+M_SAT = 1.0e-6
+M_K = 25.0
 
-# ---- Environment bounds and success criteria ----
-MAZE_LIMIT = 0.17                # workspace bounds check (outer walls are around this)
-TARGET_THRESH = 0.02             # success if distance(ball,target) < this
+MAZE_LIMIT = 0.17
+TARGET_THRESH = 0.02
 
-# Spawn near target but not inside success radius (faster RL curriculum)
-SPAWN_MIN_DIST = 0.065           # must be > TARGET_THRESH -> not instant success
-SPAWN_MAX_DIST = 0.085           # "easy" start still close to target
-SPAWN_MARGIN = 0.02              # keep spawn away from outer wall
+SPAWN_MIN_DIST = 0.065
+SPAWN_MAX_DIST = 0.085
+SPAWN_MARGIN = 0.02
 
 
 def circular_coil_B(point, center, axis, radius, current, n_segments=N_SEGMENTS):
-    """Magnetic field B at 'point' from a circular coil (Biot–Savart, discretized ring)."""
     point = np.asarray(point, dtype=float)
     center = np.asarray(center, dtype=float)
     axis = np.asarray(axis, dtype=float)
-    axis = axis / (np.linalg.norm(axis) + 1e-12)  # coil normal unit vector
+    axis = axis / (np.linalg.norm(axis) + 1e-12)
 
-    # Build an orthonormal basis (e1,e2) spanning the coil plane
     if abs(axis[2]) < 0.9:
         tmp = np.array([0.0, 0.0, 1.0])
     else:
@@ -77,18 +64,17 @@ def circular_coil_B(point, center, axis, radius, current, n_segments=N_SEGMENTS)
     e1 /= (np.linalg.norm(e1) + 1e-12)
     e2 = np.cross(axis, e1)
 
-    # Discretize ring into straight segments
     phis = np.linspace(0.0, 2.0 * np.pi, n_segments, endpoint=False)
     dphi = 2.0 * np.pi / n_segments
 
     B = np.zeros(3, dtype=float)
-    pref = MU0 * current / (4.0 * np.pi)  # Biot–Savart prefactor
+    pref = MU0 * current / (4.0 * np.pi)
 
     for phi in phis:
         r_curr = center + radius * (np.cos(phi) * e1 + np.sin(phi) * e2)
         r_next = center + radius * (np.cos(phi + dphi) * e1 + np.sin(phi + dphi) * e2)
-        dl = r_next - r_curr                   # line element
-        r_vec = point - r_curr                 # vector from wire to field point
+        dl = r_next - r_curr
+        r_vec = point - r_curr
         r_norm = np.linalg.norm(r_vec)
         if r_norm < 1e-6:
             continue
@@ -98,22 +84,20 @@ def circular_coil_B(point, center, axis, radius, current, n_segments=N_SEGMENTS)
 
 
 def compute_B_total(point, data, site_ids, coil_axes, currents):
-    """Sum B-fields from all coils at a given point using coil center sites from MuJoCo."""
     B_total = np.zeros(3, dtype=float)
     for name, site_id in site_ids.items():
-        I = float(currents.get(name, 0.0))      # current assigned to that coil
+        I = float(currents.get(name, 0.0))
         if abs(I) < 1e-12:
             continue
         turns = N_TURNS_SEL if name.startswith("sel_") else N_TURNS_DRV
-        I_eff = I * turns                       # effective current = current * turns
-        center = data.site_xpos[site_id].copy() # coil center in world coordinates
-        axis = coil_axes[name]                  # coil axis (normal)
+        I_eff = I * turns
+        center = data.site_xpos[site_id].copy()
+        axis = coil_axes[name]
         B_total += circular_coil_B(point, center, axis, COIL_RADIUS, I_eff)
     return B_total
 
 
 def selection_only(currents):
-    """Keep only selection currents (sel_*), zero out drive currents."""
     out = {}
     for k, v in currents.items():
         out[k] = v if k.startswith("sel_") else 0.0
@@ -121,7 +105,6 @@ def selection_only(currents):
 
 
 def drive_only(currents):
-    """Keep only drive currents (drv_*), zero out selection currents."""
     out = {}
     for k, v in currents.items():
         out[k] = v if k.startswith("drv_") else 0.0
@@ -129,48 +112,37 @@ def drive_only(currents):
 
 
 def ffp_from_currents_xy(data, site_ids, coil_axes, currents, eps=FFP_JAC_EPS, z=Z_REF):
-    """
-    Estimate 2D Field-Free-Point (FFP) in the z=z_ref plane.
-    Idea: selection coils give spatial gradient, drive coils give offset field.
-    Solve J(xy)^T * (B_sel(xy) + B_drv(0)) ≈ 0 for xy (least-squares).
-    """
     cur_sel = selection_only(currents)
     cur_drv = drive_only(currents)
 
-    # Drive field evaluated at origin in plane (treated as constant offset)
     B0_drv = compute_B_total(np.array([0.0, 0.0, z], float), data, site_ids, coil_axes, cur_drv)
 
     def Bsel_xy(x, y):
         return compute_B_total(np.array([x, y, z], float), data, site_ids, coil_axes, cur_sel)
 
-    # Finite difference Jacobian of selection field wrt x,y
     Bpx = Bsel_xy(+eps, 0.0)
     Bmx = Bsel_xy(-eps, 0.0)
     Bpy = Bsel_xy(0.0, +eps)
     Bmy = Bsel_xy(0.0, -eps)
 
-    dBdx = (Bpx - Bmx) / (2.0 * eps)  # ∂B/∂x
-    dBdy = (Bpy - Bmy) / (2.0 * eps)  # ∂B/∂y
+    dBdx = (Bpx - Bmx) / (2.0 * eps)
+    dBdy = (Bpy - Bmy) / (2.0 * eps)
 
-    J = np.column_stack([dBdx, dBdy]) # 3x2 Jacobian
+    J = np.column_stack([dBdx, dBdy])
     JTJ = J.T @ J
     rhs = -(J.T @ B0_drv)
 
-    # tiny regularization in case JTJ is ill-conditioned
     reg = 1e-10 * np.eye(2)
     xy = np.linalg.solve(JTJ + reg, rhs)
 
-    # keep within reasonable workspace
     xy[0] = float(np.clip(xy[0], -FFP_XY_CLIP, FFP_XY_CLIP))
     xy[1] = float(np.clip(xy[1], -FFP_XY_CLIP, FFP_XY_CLIP))
 
-    # field at the estimated FFP location (for logging/diagnostics)
     B_at = compute_B_total(np.array([xy[0], xy[1], z], float), data, site_ids, coil_axes, currents)
     return xy.astype(float), B_at
 
 
 def grad_B2_3d(point, data, site_ids, coil_axes, currents, eps=2e-3):
-    """Numerical gradient of |B|^2 at 'point' (used for force: ∇|B|^2)."""
     p = np.asarray(point, dtype=float)
 
     def B2(at):
@@ -186,23 +158,18 @@ def grad_B2_3d(point, data, site_ids, coil_axes, currents, eps=2e-3):
 
 
 def compute_magnetic_force(ball_pos, ball_vel, mass, data, site_ids, coil_axes, currents):
-    """
-    Magnetic + viscous drag force on the ball (microrobot proxy).
-    Uses simple model: F_mag = (chi*V/(2*mu0)) * ∇|B|^2, plus Stokes drag.
-    """
-    V = (4.0 / 3.0) * np.pi * (PARTICLE_RADIUS ** 3)  # particle volume
-    Kphys = (CHI * V) / MU0                            # susceptibility scaling
+    V = (4.0 / 3.0) * np.pi * (PARTICLE_RADIUS ** 3)
+    Kphys = (CHI * V) / MU0
     gB2 = grad_B2_3d(ball_pos, data, site_ids, coil_axes, currents, eps=2e-3)
     F_mag = 0.5 * Kphys * gB2
-    F_mag[2] = 0.0                                     # constrain to XY plane
+    F_mag[2] = 0.0
 
-    stokes_c = 6.0 * np.pi * ETA * PARTICLE_RADIUS     # Stokes drag coefficient
+    stokes_c = 6.0 * np.pi * ETA * PARTICLE_RADIUS
     F_drag = -stokes_c * ball_vel
     F_drag[2] = 0.0
 
     F = F_mag + F_drag
 
-    # clamp force to avoid instability (limits acceleration)
     F_max = mass * A_MAX
     n = float(np.linalg.norm(F))
     if n > F_max:
@@ -211,57 +178,49 @@ def compute_magnetic_force(ball_pos, ball_vel, mass, data, site_ids, coil_axes, 
 
 
 def magnetic_moment_from_B(B):
-    """Dipole moment aligned with B, saturating with field magnitude."""
     Bn = float(np.linalg.norm(B))
     if Bn < 1e-12:
         return np.zeros(3, dtype=float)
     u = B / Bn
-    mag = float(M_SAT * np.tanh(M_K * Bn))  # smooth saturation curve
+    mag = float(M_SAT * np.tanh(M_K * Bn))
     return mag * u
 
 
 def rx_sensitivity_B(point, rx_center, rx_axis=RX_AXIS):
-    """Field at 'point' produced by a unit-current RX coil (used as sensitivity function)."""
-    I_eff = 1.0 * float(N_TURNS_RX)  # unit current scaled by turns
+    I_eff = 1.0 * float(N_TURNS_RX)
     return circular_coil_B(point, rx_center, rx_axis, RX_RADIUS, I_eff)
 
 
 class MPIScannerEnv(gym.Env):
-    """Gymnasium environment: RL controls drive currents to move ball to target."""
     metadata = {"render_modes": ["human", "none"], "render_fps": 60}
 
     def __init__(self, render_mode="none", frame_skip=2, max_steps=300, drive_current_max=240.0):
         super().__init__()
         self.render_mode = render_mode
-        self.frame_skip = int(frame_skip)           # MuJoCo steps per RL step
-        self.max_steps = int(max_steps)             # episode length cap
-        self.drive_current_max = float(drive_current_max)  # max |drive current| per axis
+        self.frame_skip = int(frame_skip)
+        self.max_steps = int(max_steps)
+        self.drive_current_max = float(drive_current_max)
 
-        # Load MuJoCo model and data
         self.model = mujoco.MjModel.from_xml_path(XML_PATH)
         self.data = mujoco.MjData(self.model)
         self.model.opt.timestep = float(DT)
         self.model.opt.iterations = int(ITERATIONS)
 
-        # IDs for quick access (bodies defined in XML)
         self.sphere_body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "sphere")
         self.target_body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "target")
         self.rx_body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "rx_ring")
 
         self.sphere_mass = float(self.model.body_mass[self.sphere_body_id])
 
-        # Slide joints are relative to the body's base position in the model
         self.sphere_base_xy = self.model.body_pos[self.sphere_body_id][:2].copy()
 
-        # Sphere slide joints (used to read/write qpos and apply forces)
         self.j_sx = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "sphere_slide_x")
         self.j_sy = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "sphere_slide_y")
-        self.qadr_sx = int(self.model.jnt_qposadr[self.j_sx])  # qpos index for x slide
-        self.qadr_sy = int(self.model.jnt_qposadr[self.j_sy])  # qpos index for y slide
-        self.dof_sx = int(self.model.jnt_dofadr[self.j_sx])    # dof index for x velocity/force
+        self.qadr_sx = int(self.model.jnt_qposadr[self.j_sx])
+        self.qadr_sy = int(self.model.jnt_qposadr[self.j_sy])
+        self.dof_sx = int(self.model.jnt_dofadr[self.j_sx])
         self.dof_sy = int(self.model.jnt_dofadr[self.j_sy])
 
-        # FFP marker joints (visual indicator body)
         self.jx = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "ffp_slide_x")
         self.jy = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "ffp_slide_y")
         self.jz = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "ffp_slide_z")
@@ -269,7 +228,6 @@ class MPIScannerEnv(gym.Env):
         self.qadr_y = int(self.model.jnt_qposadr[self.jy])
         self.qadr_z = int(self.model.jnt_qposadr[self.jz])
 
-        # Coil center sites (defined in XML) -> used to compute coil fields
         self.site_ids = {
             "sel_x_neg": mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "sel_x_neg_center"),
             "sel_x_pos": mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "sel_x_pos_center"),
@@ -285,7 +243,6 @@ class MPIScannerEnv(gym.Env):
             "drv_z_pos": mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "drv_z_pos_center"),
         }
 
-        # Coil axes (normal vectors) used in field computation
         self.coil_axes = {
             "sel_x_neg": np.array([1.0, 0.0, 0.0]),
             "sel_x_pos": np.array([1.0, 0.0, 0.0]),
@@ -301,29 +258,23 @@ class MPIScannerEnv(gym.Env):
             "drv_z_pos": np.array([0.0, 0.0, 1.0]),
         }
 
-        # Actions: 2D drive currents (x-drive, y-drive), normalized to [-1,1]
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(2,), dtype=np.float32)
 
-        # Observation: [ball_xy, ball_vxy, ffp_xy, rel_to_target, u_rx, normalized_drive_currents]
         obs_dim = 2 + 2 + 2 + 2 + 1 + 2
         self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(obs_dim,), dtype=np.float32)
 
         self.viewer = None
 
-        # Current drive values (in Amps)
         self.I_drive_x = 0.0
         self.I_drive_y = 0.0
 
-        # FFP estimate (command) and smoothed value (for visualization marker)
         self.ffp_xy = np.zeros(2, dtype=float)
         self.ffp_vis = np.zeros(2, dtype=float)
 
-        # RX signal state (flux + its time derivative)
         self.prev_flux = 0.0
         self.prev_t = 0.0
         self.u_rx = 0.0
 
-        # Episode bookkeeping (reward shaping)
         self.steps = 0
         self._target_xy = np.zeros(2, dtype=float)
         self._prev_dist = None
@@ -332,26 +283,22 @@ class MPIScannerEnv(gym.Env):
         mujoco.mj_forward(self.model, self.data)
 
     def _currents_from_action(self, action):
-        """Map RL action (ax,ay) in [-1,1] to coil currents dict."""
         ax = float(np.clip(action[0], -1.0, 1.0))
         ay = float(np.clip(action[1], -1.0, 1.0))
         self.I_drive_x = ax * self.drive_current_max
         self.I_drive_y = ay * self.drive_current_max
 
-        # Selection coils: opposite current pairs to create gradient
-        # Drive coils: same current on + and - coils to create offset field
         currents = {
             "sel_x_neg": +I_SEL_X, "sel_x_pos": -I_SEL_X,
             "sel_y_neg": +I_SEL_Y, "sel_y_pos": -I_SEL_Y,
             "sel_z_neg": +I_SEL_Z, "sel_z_pos": -I_SEL_Z,
             "drv_x_neg": self.I_drive_x, "drv_x_pos": self.I_drive_x,
             "drv_y_neg": self.I_drive_y, "drv_y_pos": self.I_drive_y,
-            "drv_z_neg": 0.0, "drv_z_pos": 0.0,  # z drive unused in this 2D task
+            "drv_z_neg": 0.0, "drv_z_pos": 0.0,
         }
         return currents
 
     def _get_ball_state(self):
-        """Ball (x,y) from world coords + (vx,vy) from slide joint velocities."""
         p = self.data.xpos[self.sphere_body_id]
         x = float(p[0])
         y = float(p[1])
@@ -360,16 +307,10 @@ class MPIScannerEnv(gym.Env):
         return np.array([x, y], dtype=float), np.array([vx, vy], dtype=float)
 
     def _get_target_xy(self):
-        """Target position in world coordinates."""
         p = self.data.xpos[self.target_body_id]
         return np.array([float(p[0]), float(p[1])], dtype=float)
 
     def _compute_rx_signal(self, currents):
-        """
-        Simple MPI-like receive signal:
-        flux = m(B_ball) · B_rx_sensitivity(ball_pos)
-        u_rx is -d(flux)/dt (induced voltage proxy).
-        """
         rx_center = self.data.xpos[self.rx_body_id].copy()
         ball_pos = self.data.xpos[self.sphere_body_id].copy()
         B_ball = compute_B_total(ball_pos, self.data, self.site_ids, self.coil_axes, currents)
@@ -377,7 +318,6 @@ class MPIScannerEnv(gym.Env):
         B_rx = rx_sensitivity_B(ball_pos, rx_center, RX_AXIS)
         flux = float(np.dot(m, B_rx))
 
-        # numerical derivative for induced signal proxy
         t_now = float(self.data.time)
         dt_sig = t_now - self.prev_t
         u = 0.0
@@ -390,7 +330,6 @@ class MPIScannerEnv(gym.Env):
         return float(flux), float(u)
 
     def _obs(self):
-        """Build observation vector used by PPO policy."""
         ball_xy, ball_v = self._get_ball_state()
         rel = self._target_xy - ball_xy
         obs = np.array([
@@ -399,13 +338,12 @@ class MPIScannerEnv(gym.Env):
             self.ffp_vis[0], self.ffp_vis[1],
             rel[0], rel[1],
             self.u_rx,
-            self.I_drive_x / self.drive_current_max,  # normalized currents (helps learning)
+            self.I_drive_x / self.drive_current_max,
             self.I_drive_y / self.drive_current_max,
         ], dtype=np.float32)
         return obs
 
     def _sample_spawn_near_target_not_success(self, target_xy):
-        """Sample initial ball pose near target (curriculum), but outside success radius."""
         for _ in range(200):
             dx = float(self.np_random.uniform(-SPAWN_MAX_DIST, SPAWN_MAX_DIST))
             dy = float(self.np_random.uniform(-SPAWN_MAX_DIST, SPAWN_MAX_DIST))
@@ -415,28 +353,21 @@ class MPIScannerEnv(gym.Env):
             x = float(target_xy[0] + dx)
             y = float(target_xy[1] + dy)
 
-            # keep away from walls so we don't immediately terminate
             x = float(np.clip(x, -MAZE_LIMIT + SPAWN_MARGIN, MAZE_LIMIT - SPAWN_MARGIN))
             y = float(np.clip(y, -MAZE_LIMIT + SPAWN_MARGIN, MAZE_LIMIT - SPAWN_MARGIN))
 
-            # ensure still not inside success threshold after clipping
             if float(np.hypot(x - target_xy[0], y - target_xy[1])) >= SPAWN_MIN_DIST:
                 return x, y
 
-        # fallback if sampling fails
         return float(target_xy[0] + SPAWN_MIN_DIST), float(target_xy[1])
 
     def reset(self, seed=None, options=None):
-        """Reset episode state: respawn ball + recompute initial FFP and RX signal."""
         super().reset(seed=seed)
 
-        # Reset MuJoCo data in-place (keeps viewer references valid instead of
-        # replacing self.data, which would desync/crash an active passive viewer)
         mujoco.mj_resetData(self.model, self.data)
         self.model.opt.timestep = float(DT)
         self.model.opt.iterations = int(ITERATIONS)
 
-        # Reset FFP marker in plane
         self.data.qpos[self.qadr_x] = 0.0
         self.data.qpos[self.qadr_y] = 0.0
         self.data.qpos[self.qadr_z] = float(Z_REF)
@@ -449,45 +380,33 @@ class MPIScannerEnv(gym.Env):
 
         mujoco.mj_forward(self.model, self.data)
 
-        # Target in world coordinates (fixed — read once from the static XML body)
         self._target_xy = self._get_target_xy()
 
-        # Compute initial FFP from zero-action (baseline) coil currents BEFORE
-        # placing the sphere, so we can spawn the sphere exactly at the FFP.
         zero_currents = self._currents_from_action(np.array([0.0, 0.0], dtype=np.float32))
         ffp_cmd, _ = ffp_from_currents_xy(self.data, self.site_ids, self.coil_axes, zero_currents, z=Z_REF)
 
-        # Spawn ball at the Field-Free Point (clipped to stay inside the maze walls,
-        # with a margin equal to the sphere's geom radius from easy.xml so it doesn't clip the wall)
         SPHERE_WALL_MARGIN = 0.02
         spawn_world_x = float(np.clip(ffp_cmd[0], -MAZE_LIMIT + SPHERE_WALL_MARGIN, MAZE_LIMIT - SPHERE_WALL_MARGIN))
         spawn_world_y = float(np.clip(ffp_cmd[1], -MAZE_LIMIT + SPHERE_WALL_MARGIN, MAZE_LIMIT - SPHERE_WALL_MARGIN))
 
-        # Convert world spawn to joint coordinates (relative to model base)
         self.data.qpos[self.qadr_sx] = float(spawn_world_x) - float(self.sphere_base_xy[0])
         self.data.qpos[self.qadr_sy] = float(spawn_world_y) - float(self.sphere_base_xy[1])
         self.data.qvel[:] = 0.0
 
         mujoco.mj_forward(self.model, self.data)
 
-        # Reset RX state
         self.prev_flux = 0.0
         self.prev_t = float(self.data.time)
         self.u_rx = 0.0
         self.steps = 0
 
-        # Initialize currents with zero action
         currents = self._currents_from_action(np.array([0.0, 0.0], dtype=np.float32))
 
-        # Initial FFP estimate (and marker) — reuse the value already computed above
         self.ffp_xy = ffp_cmd.copy()
         self.ffp_vis = ffp_cmd.copy()
 
-        # Initialize RX signal
         self._compute_rx_signal(currents)
 
-        # Reward shaping baseline: distance from the physical sphere (now spawned
-        # at the FFP) to the fixed target
         ball_xy, _ = self._get_ball_state()
         self._prev_dist = float(np.linalg.norm(self._target_xy - ball_xy))
         self._prev_action[:] = 0.0
@@ -495,17 +414,14 @@ class MPIScannerEnv(gym.Env):
         return self._obs(), {}
 
     def step(self, action):
-        """One RL step: action -> currents -> force -> MuJoCo steps -> reward/termination."""
         self.steps += 1
         action = np.asarray(action, dtype=np.float32)
         currents = self._currents_from_action(action)
 
-        # Compute (estimated) FFP location from currents (mainly for visualization/diagnostics)
         ffp_cmd, B_ffp = ffp_from_currents_xy(self.data, self.site_ids, self.coil_axes, currents, z=Z_REF)
         self.ffp_xy = ffp_cmd.copy()
         self.ffp_vis = (1.0 - FFP_SMOOTH_ALPHA) * self.ffp_vis + FFP_SMOOTH_ALPHA * self.ffp_xy
 
-        # Physics integration: apply magnetic force on sphere slide DOFs
         for _ in range(self.frame_skip):
             ball_pos_pre = self.data.xpos[self.sphere_body_id].copy()
             vx_pre = float(self.data.qvel[self.dof_sx])
@@ -517,25 +433,19 @@ class MPIScannerEnv(gym.Env):
                 self.data, self.site_ids, self.coil_axes, currents
             )
 
-            # Apply external generalized forces to the slide joints
             self.data.qfrc_applied[:] = 0.0
             self.data.qfrc_applied[self.dof_sx] = float(F[0])
             self.data.qfrc_applied[self.dof_sy] = float(F[1])
 
             mujoco.mj_step(self.model, self.data)
 
-        # Move FFP marker body (purely visual)
         self.data.qpos[self.qadr_x] = float(self.ffp_vis[0])
         self.data.qpos[self.qadr_y] = float(self.ffp_vis[1])
         self.data.qpos[self.qadr_z] = float(Z_REF)
         mujoco.mj_forward(self.model, self.data)
 
-        # Update receive signal proxy
         self._compute_rx_signal(currents)
 
-        # Compute termination conditions based on the physical sphere's position
-        # (the FFP is only used to set the sphere's spawn position each episode —
-        # the reward and success/failure conditions always track the actual sphere)
         ball_xy, ball_v = self._get_ball_state()
         dist = float(np.linalg.norm(self._target_xy - ball_xy))
 
@@ -543,11 +453,9 @@ class MPIScannerEnv(gym.Env):
         success = dist < TARGET_THRESH
         timeout = self.steps >= self.max_steps
 
-        # Reward shaping: progress toward target
         progress = float(self._prev_dist - dist)
         self._prev_dist = dist
 
-        # Penalties: large currents, jerky control, and high speed
         act_pen = float(action[0] * action[0] + action[1] * action[1])
         smooth_pen = float(np.sum((action.astype(float) - self._prev_action) ** 2))
         self._prev_action = action.astype(float).copy()
@@ -558,7 +466,6 @@ class MPIScannerEnv(gym.Env):
         reward -= 0.01 * smooth_pen
         reward -= 0.002 * vel_pen
 
-        # Sparse terminal bonuses/penalties
         if success:
             reward += 50.0
         if out_of_bounds:
@@ -587,7 +494,6 @@ class MPIScannerEnv(gym.Env):
         return self._obs(), float(reward), terminated, truncated, info
 
     def render(self):
-        """Launch MuJoCo passive viewer and sync each step."""
         if self.viewer is None:
             self.viewer = mujoco.viewer.launch_passive(self.model, self.data)
             try:
@@ -597,11 +503,9 @@ class MPIScannerEnv(gym.Env):
         try:
             self.viewer.sync()
         except Exception:
-            # Viewer window was closed or crashed; drop it and recreate next call
             self.viewer = None
 
     def close(self):
-        """Close viewer cleanly."""
         if self.viewer is not None:
             try:
                 self.viewer.close()
@@ -611,14 +515,12 @@ class MPIScannerEnv(gym.Env):
 
 
 def make_env(render_mode, frameskip, maxsteps, drive_max):
-    """Factory for SB3 VecEnv (each call returns a new env)."""
     def _thunk():
         return MPIScannerEnv(render_mode=render_mode, frame_skip=frameskip, max_steps=maxsteps, drive_current_max=drive_max)
     return _thunk
 
 
 def train_ppo(total_timesteps, log_dir, frameskip, maxsteps, drive_max, seed, save_path):
-    """Train PPO on MPIScannerEnv and log custom diagnostics."""
     from stable_baselines3 import PPO
     from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor
     from stable_baselines3.common.logger import configure
@@ -630,7 +532,6 @@ def train_ppo(total_timesteps, log_dir, frameskip, maxsteps, drive_max, seed, sa
     env = VecMonitor(env)
 
     class PrintAndLogCallback(BaseCallback):
-        """Logs 'dist', 'u_rx', and |B@FFP| and prints rolling success stats."""
         def __init__(self, print_every_steps=5000):
             super().__init__()
             self.print_every_steps = int(print_every_steps)
@@ -643,7 +544,6 @@ def train_ppo(total_timesteps, log_dir, frameskip, maxsteps, drive_max, seed, sa
             infos = self.locals.get("infos", [])
             dones = self.locals.get("dones", None)
 
-            # record per-step diagnostics
             if infos:
                 for info in infos:
                     if isinstance(info, dict) and "dist" in info:
@@ -651,14 +551,12 @@ def train_ppo(total_timesteps, log_dir, frameskip, maxsteps, drive_max, seed, sa
                         self.logger.record("custom/u_rx", float(info.get("u_rx", 0.0)))
                         self.logger.record("custom/B_ffp_norm", float(info.get("|B@FFP|", 0.0)))
 
-            # record per-episode outcome
             if dones is not None and infos:
                 for d, info in zip(dones, infos):
                     if d and isinstance(info, dict):
                         self.ep_success.append(1.0 if info.get("success", False) else 0.0)
                         self.ep_dist_end.append(float(info.get("dist", np.nan)))
 
-            # periodic console print
             if (self.num_timesteps - self.last_print) >= self.print_every_steps:
                 now = time.time()
                 dt = max(1e-9, now - self.last_time)
@@ -712,28 +610,12 @@ def train_ppo(total_timesteps, log_dir, frameskip, maxsteps, drive_max, seed, sa
 
 
 def play_ppo(model_path, frameskip, maxsteps, drive_max):
-    """
-    Run ONE full episode from START to END in the MuJoCo viewer.
-
-    What you will see:
-      1. Viewer window opens
-      2. Yellow sphere appears at the FFP (start position)
-      3. Sphere moves toward the green target step by step
-      4. Episode ends with SUCCESS or FAILED
-      5. Viewer holds the final frame for 4 seconds so you can see result
-      6. Script asks in terminal: run another episode? (y/n)
-      7. Press n to quit, y to run another episode
-
-    Speed: real-time (4 ms per step = same speed as real physics)
-    """
     import time
     from stable_baselines3 import PPO
 
-    # ── Real-time speed: each RL step = frame_skip × DT seconds ──────
-    STEP_DT       = frameskip * DT   # = 2 × 0.002 = 0.004 s per step
-    HOLD_AT_END   = 4.0              # seconds to hold the final frame after episode ends
+    STEP_DT       = frameskip * DT
+    HOLD_AT_END   = 4.0
 
-    # ── Load model and create environment ─────────────────────────────
     print("\n" + "="*60, flush=True)
     print("Loading model:", model_path, flush=True)
     model = PPO.load(model_path)
@@ -752,7 +634,6 @@ def play_ppo(model_path, frameskip, maxsteps, drive_max):
             episode_num += 1
             step_count = 0
 
-            # ── EPISODE START ──────────────────────────────────────────
             print("="*60, flush=True)
             print(f"EPISODE {episode_num}  STARTING", flush=True)
             print(f"  Sphere spawns at FFP (Field-Free Point)", flush=True)
@@ -762,14 +643,10 @@ def play_ppo(model_path, frameskip, maxsteps, drive_max):
 
             obs, _ = env.reset()
 
-            # Sync viewer to show the spawn state before first action
             env.render()
-            time.sleep(0.5)   # brief pause so you can see the start position
+            time.sleep(0.5)
 
-            # ── EPISODE LOOP: run until terminated or truncated ────────
             while True:
-
-                # Check if user closed the viewer window
                 if env.viewer is not None and not env.viewer.is_running():
                     print("\nViewer closed by user — exiting.", flush=True)
                     env.close()
@@ -777,28 +654,22 @@ def play_ppo(model_path, frameskip, maxsteps, drive_max):
 
                 t0 = time.perf_counter()
 
-                # Agent decides action from current observation
                 action, _ = model.predict(obs, deterministic=True)
 
-                # Physics step — moves the sphere
                 obs, reward, terminated, truncated, info = env.step(action)
                 step_count += 1
 
-                # Sync viewer — you see the sphere move
                 env.render()
 
-                # Print progress every 50 steps so you can follow along
                 if step_count % 50 == 0:
                     dist = info.get("dist", 0.0)
                     print(f"  Step {step_count:>4d} | dist to target = {dist:.4f} m", flush=True)
 
-                # Sleep so simulation runs at real-time speed (not too fast)
                 elapsed = time.perf_counter() - t0
                 wait = STEP_DT - elapsed
                 if wait > 0:
                     time.sleep(wait)
 
-                # ── EPISODE END ────────────────────────────────────────
                 if terminated or truncated:
                     success       = info.get("success",       False)
                     out_of_bounds = info.get("out_of_bounds", False)
@@ -817,21 +688,19 @@ def play_ppo(model_path, frameskip, maxsteps, drive_max):
                     print(f"  Target pos   : {target_xy}", flush=True)
                     print("="*60, flush=True)
 
-                    # Hold the final frame so you can see where the sphere ended up
                     print(f"\nHolding final frame for {HOLD_AT_END:.0f} seconds...", flush=True)
                     hold_end = time.perf_counter() + HOLD_AT_END
                     while time.perf_counter() < hold_end:
-                        env.render()        # keep viewer alive and responsive
+                        env.render()
                         time.sleep(0.05)
 
-                    break   # exit episode loop
+                    break
 
-            # ── ASK USER: run another episode? ─────────────────────────
             print("\nRun another episode? (y = yes / n = quit): ", end="", flush=True)
             try:
                 answer = input().strip().lower()
             except EOFError:
-                answer = "n"   # no terminal input available — stop
+                answer = "n"
 
             if answer != "y":
                 print("Stopping — goodbye.", flush=True)
@@ -845,7 +714,6 @@ def play_ppo(model_path, frameskip, maxsteps, drive_max):
 
 
 def main():
-    """CLI entry point: --train or --play."""
     p = argparse.ArgumentParser()
     p.add_argument("--train", action="store_true")
     p.add_argument("--play", action="store_true")

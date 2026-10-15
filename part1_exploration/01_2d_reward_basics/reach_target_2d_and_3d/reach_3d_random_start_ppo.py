@@ -1,4 +1,3 @@
-
 import argparse
 import os
 import time
@@ -44,15 +43,11 @@ M_K = 25.0
 
 MAZE_LIMIT = 0.17
 
-# reaching task settings
-TARGET_THRESH = 0.02        # baseline 2 cm success radius (same as slide results)
-SPAWN_LIMIT = 0.13          # random spawn range: uniform in [-0.13, 0.13]^2
-MIN_SPAWN_DIST = 0.05       # spawn at least this far from the target
+TARGET_THRESH = 0.02
+SPAWN_LIMIT = 0.13
+MIN_SPAWN_DIST = 0.05
 
 
-# ---------------------------------------------------------------------------
-# Physics helpers (identical to the baseline)
-# ---------------------------------------------------------------------------
 def circular_coil_B(point, center, axis, radius, current, n_segments=N_SEGMENTS):
     point = np.asarray(point, dtype=float)
     center = np.asarray(center, dtype=float)
@@ -160,7 +155,7 @@ def compute_magnetic_force(ball_pos, ball_vel, mass, data, site_ids, coil_axes, 
     Kphys = (CHI * V) / MU0
     gB2 = grad_B2_3d(ball_pos, data, site_ids, coil_axes, currents, eps=2e-3)
     F_mag = 0.5 * Kphys * gB2
-    F_mag[2] = 0.0   # sphere motion stays constrained to the XY plane
+    F_mag[2] = 0.0
 
     stokes_c = 6.0 * np.pi * ETA * PARTICLE_RADIUS
     F_drag = -stokes_c * ball_vel
@@ -188,17 +183,7 @@ def rx_sensitivity_B(point, rx_center, rx_axis=RX_AXIS):
     return circular_coil_B(point, rx_center, rx_axis, RX_RADIUS, I_eff)
 
 
-# ---------------------------------------------------------------------------
-# Environment (reaching task)
-# ---------------------------------------------------------------------------
 class MPIScannerEnvG1(gym.Env):
-    """MPI steering with random spawn and selectable action dimensionality.
-
-    mode="xyz": actions (ax, ay, az) -> X, Y, Z drive-coil currents.
-    mode="xy" : actions (ax, ay); Z drive fixed to 0 (baseline for comparison).
-    Observation layout is IDENTICAL in both modes (Iz slot = 0 in xy mode).
-    """
-
     metadata = {"render_modes": ["human", "none"], "render_fps": 60}
 
     def __init__(self, render_mode="none", frame_skip=2, max_steps=500,
@@ -270,7 +255,6 @@ class MPIScannerEnvG1(gym.Env):
 
         act_dim = 3 if self.mode == "xyz" else 2
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(act_dim,), dtype=np.float32)
-        # ball(2) + vel(2) + ffp(2) + rel(2) + u_rx(1) + currents(3)  -> 12 in BOTH modes
         self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(12,), dtype=np.float32)
 
         self.viewer = None
@@ -292,9 +276,7 @@ class MPIScannerEnvG1(gym.Env):
 
         mujoco.mj_forward(self.model, self.data)
 
-    # -- helpers -----------------------------------------------------------
     def _action3(self, action):
-        """Pad xy actions with az=0 so downstream code is mode-agnostic."""
         a = np.zeros(3, dtype=float)
         a[:len(action)] = np.clip(np.asarray(action, dtype=float), -1.0, 1.0)
         if self.mode == "xy":
@@ -305,7 +287,7 @@ class MPIScannerEnvG1(gym.Env):
         a = self._action3(action)
         self.I_drive_x = a[0] * self.drive_current_max
         self.I_drive_y = a[1] * self.drive_current_max
-        self.I_drive_z = a[2] * self.drive_current_max   # NEW: Z drive pair
+        self.I_drive_z = a[2] * self.drive_current_max
 
         return {
             "sel_x_neg": +I_SEL_X, "sel_x_pos": -I_SEL_X,
@@ -334,13 +316,12 @@ class MPIScannerEnvG1(gym.Env):
         mujoco.mj_forward(self.model, self.data)
 
     def _sample_random_spawn(self, target_xy):
-        """Uniform random spawn anywhere in the maze, away from target/walls."""
         for _ in range(200):
             x = float(self.np_random.uniform(-SPAWN_LIMIT, SPAWN_LIMIT))
             y = float(self.np_random.uniform(-SPAWN_LIMIT, SPAWN_LIMIT))
             if np.hypot(x - target_xy[0], y - target_xy[1]) >= MIN_SPAWN_DIST:
                 return x, y
-        return -target_xy[0], -target_xy[1]  # fallback: opposite side
+        return -target_xy[0], -target_xy[1]
 
     def _compute_rx_signal(self, currents):
         rx_center = self.data.xpos[self.rx_body_id].copy()
@@ -373,7 +354,6 @@ class MPIScannerEnvG1(gym.Env):
             self.I_drive_z / self.drive_current_max,
         ], dtype=np.float32)
 
-    # -- gym API -----------------------------------------------------------
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
 
@@ -396,7 +376,6 @@ class MPIScannerEnvG1(gym.Env):
 
         self._target_xy = self._get_target_xy()
 
-        # --- RANDOM SPAWN anywhere in the maze (reaching task) ---
         sx, sy = self._sample_random_spawn(self._target_xy)
         self._set_ball_world_xy(sx, sy)
 
@@ -457,11 +436,10 @@ class MPIScannerEnvG1(gym.Env):
         success = dist < self.target_thresh
         timeout = self.steps >= self.max_steps
 
-        # --- Baseline reward formula (slide), extended naturally to az ---
         progress = float(self._prev_dist - dist)
         self._prev_dist = dist
 
-        act_pen = float(np.sum(a3 * a3))                       # ax^2+ay^2(+az^2)
+        act_pen = float(np.sum(a3 * a3))
         smooth_pen = float(np.sum((a3 - self._prev_action) ** 2))
         self._prev_action = a3.copy()
         vel_pen = float(ball_v[0] * ball_v[0] + ball_v[1] * ball_v[1])
@@ -528,18 +506,10 @@ def make_env(render_mode, frameskip, maxsteps, drive_max, mode, thresh):
 
 
 class EpisodeRecorder(gym.Wrapper):
-    """Records EVERY episode during training as its own MP4.
-
-    Files: <out_dir>/ep_00001_success.mp4 / ep_00002_timeout.mp4 / ...
-    every=1 records all episodes; every=5 records every 5th, etc.
-    WARNING: rendering each step roughly halves training speed and a full
-    100K run produces ~200 videos (a few GB). Use every>1 if that's too much.
-    """
-
     def __init__(self, env, out_dir="train_videos", every=1,
                  width=640, height=480, video_fps=30):
         super().__init__(env)
-        import imageio  # fail early if missing
+        import imageio
         self._imageio = imageio
         self.out_dir = out_dir
         self.every = max(1, int(every))
@@ -590,9 +560,6 @@ def make_recorded_env(frameskip, maxsteps, drive_max, mode, thresh, out_dir, eve
     return _thunk
 
 
-# ---------------------------------------------------------------------------
-# Training (baseline PPO settings with the critic fixes)
-# ---------------------------------------------------------------------------
 def train(mode, total_timesteps, frameskip, maxsteps, drive_max, seed,
           log_dir, save_path, thresh, record_dir=None, record_every=1):
     from stable_baselines3 import PPO
@@ -613,7 +580,7 @@ def train(mode, total_timesteps, frameskip, maxsteps, drive_max, seed,
         "MlpPolicy", env, verbose=0, seed=seed,
         n_steps=256, batch_size=256, gae_lambda=0.95, gamma=0.99,
         n_epochs=5, learning_rate=3e-4, clip_range=0.2, ent_coef=0.0,
-        vf_coef=0.7, clip_range_vf=0.2,      # critic fixes (reward tuning, kept)
+        vf_coef=0.7, clip_range_vf=0.2,
         max_grad_norm=0.5, tensorboard_log=log_dir, device="auto",
     )
     os.makedirs(log_dir, exist_ok=True)
@@ -665,9 +632,6 @@ def train(mode, total_timesteps, frameskip, maxsteps, drive_max, seed,
     print(f"[{mode}] final: success_rate(50)={sr:.2f} mean_final_dist(50)={dm:.3f}")
 
 
-# ---------------------------------------------------------------------------
-# Evaluation: head-to-head xy vs xyz on the SAME random spawn sequence
-# ---------------------------------------------------------------------------
 def evaluate(episodes, frameskip, maxsteps, drive_max, thresh,
              xy_model="ppo_g1_xy.zip", xyz_model="ppo_g1_xyz.zip", seed=123):
     from stable_baselines3 import PPO
@@ -683,7 +647,7 @@ def evaluate(episodes, frameskip, maxsteps, drive_max, thresh,
         model = PPO.load(path)
         succ, dists, lens = [], [], []
         for ep in range(episodes):
-            obs, _ = env.reset(seed=seed + ep)   # same spawn sequence per mode
+            obs, _ = env.reset(seed=seed + ep)
             while True:
                 action, _ = model.predict(obs, deterministic=True)
                 obs, r, term, trunc, info = env.step(action)
@@ -711,9 +675,6 @@ def evaluate(episodes, frameskip, maxsteps, drive_max, thresh,
             print(f"{k:28s} {results['xy'][k]:>14.3f} {results['xyz'][k]:>14.3f}")
 
 
-# ---------------------------------------------------------------------------
-# Play / record
-# ---------------------------------------------------------------------------
 def play(model_path, mode, frameskip, maxsteps, drive_max, thresh, episodes, deterministic):
     from stable_baselines3 import PPO
     env = MPIScannerEnvG1(render_mode="human", frame_skip=frameskip, max_steps=maxsteps,
@@ -747,8 +708,6 @@ def record(model_path, mode, frameskip, maxsteps, drive_max, thresh, episodes,
                           drive_current_max=drive_max, mode=mode, target_thresh=thresh)
     model = PPO.load(model_path)
 
-    # Ensure the offscreen framebuffer is large enough (avoids the
-    # "Image width > framebuffer width" error without editing the XML).
     env.model.vis.global_.offwidth = max(int(env.model.vis.global_.offwidth), width)
     env.model.vis.global_.offheight = max(int(env.model.vis.global_.offheight), height)
 

@@ -1,39 +1,3 @@
-"""
-reaching task c — Success-Rate task, XY control, 50K budget
-===================================================
-Objective (per user request):
-  * RANDOM XY spawns anywhere in the maze.
-  * SUCCESS = the sphere reaches within 5 cm of the target -> episode ends.
-  * Metric = SUCCESS RATE; goal is > 70%.
-  * "No step limit": a large 1000-step timeout is used only as a safety net;
-    a good policy ends episodes by success, not by timeout.
-  * Budget = 50,000 timesteps only.
-  * TARGET MOVED to (0.10, 0.10) in code (TARGET_OVERRIDE) so it is off the
-    wall corner and 70% is physically achievable. No XML edit needed.
-
-Design for hitting 70% in 50K steps:
-  1. ALGORITHM: SAC (off-policy, replay buffer) — the only realistic way to
-     reach a high success rate in 50K steps. PPO available via --algo ppo.
-  2. REWARD (per step):
-        r = 1.0  * (prev_dist - dist)          # progress shaping (primary)
-          - 0.10 * dist                        # dense proximity term
-          - 0.001  * ||action||^2              # small control cost
-          - 0.0005 * ||d_action||^2            # small smoothness cost
-          - 0.001  * ||v||^2  if dist < 0.05   # velocity penalty inside goal
-          + 50.0   on success                  # sparse terminal bonus
-  3. NORMALIZATION: VecNormalize (obs + reward), saved as *_vecnorm.pkl.
-  4. EPISODES: terminate on success; 1000-step safety timeout.
-  5. Optional spawn curriculum (--curriculum): 0.03 -> 0.13 m over first 70%.
-
-Usage
------
-  python reach_2d_success_reward_sac.py --train                  # SAC, 50K (default)
-  python reach_2d_success_reward_sac.py --train --curriculum     # recommended for 70%
-  python reach_2d_success_reward_sac.py --evaluate --episodes 100
-  python reach_2d_success_reward_sac.py --play --episodes 10
-  python reach_2d_success_reward_sac.py --record --episodes 10
-"""
-
 import argparse
 import os
 import time
@@ -72,29 +36,22 @@ MAZE_LIMIT = 0.17
 
 SPAWN_LIMIT = 0.13
 MIN_SPAWN_DIST = 0.05
-DEFAULT_MAX_STEPS = 1000    # large timeout ("no step limit"): episodes end on success
+DEFAULT_MAX_STEPS = 1000
 
-# --- Success-based task settings (per user request) ---
-SUCCESS_THRESH = 0.02       # 2 cm = "reached the goal" (achievable; ~ball radius)
-TERMINAL_BONUS = 50.0       # reward on success (pre-VecNormalize)
-# graded shell bonuses: reward getting progressively closer (helps the final approach)
-SHELL_BONUS = {0.05: 2.0, 0.03: 5.0, 0.02: 10.0}   # (0.02 shell == success shell)
-W_TIME = 0.01               # per-step time penalty so it lands instead of hovering
-TARGET_OVERRIDE = (0.10, 0.10)   # move target off the wall corner in code;
-                                 # set to None to use the position in easy.xml
+SUCCESS_THRESH = 0.02
+TERMINAL_BONUS = 50.0
+SHELL_BONUS = {0.05: 2.0, 0.03: 5.0, 0.02: 10.0}
+W_TIME = 0.01
+TARGET_OVERRIDE = (0.10, 0.10)
 
-# Reward coefficients
 W_PROGRESS = 1.0
 W_DWELL = 0.10
 W_ACT = 0.001
 W_SMOOTH = 0.0005
 W_VEL = 0.001
-VEL_GATE_DIST = 0.02        # velocity penalty inside the success radius (anti-overshoot)
+VEL_GATE_DIST = 0.02
 
 
-# ---------------------------------------------------------------------------
-# Physics helpers (identical to previous scripts)
-# ---------------------------------------------------------------------------
 def circular_coil_B(point, center, axis, radius, current, n_segments=N_SEGMENTS):
     point = np.asarray(point, dtype=float)
     center = np.asarray(center, dtype=float)
@@ -216,9 +173,6 @@ def rx_sensitivity_B(point, rx_center, rx_axis=RX_AXIS):
     return circular_coil_B(point, rx_center, rx_axis, RX_RADIUS, I_eff)
 
 
-# ---------------------------------------------------------------------------
-# Environment: distance-minimization (no success threshold)
-# ---------------------------------------------------------------------------
 class MPIScannerEnvDist(gym.Env):
     metadata = {"render_modes": ["human", "none"], "render_fps": 60}
 
@@ -231,7 +185,7 @@ class MPIScannerEnvDist(gym.Env):
         self.frame_skip = int(frame_skip)
         self.max_steps = int(max_steps)
         self.drive_current_max = float(drive_current_max)
-        self.spawn_max = float(spawn_max)   # curriculum can shrink/grow this
+        self.spawn_max = float(spawn_max)
 
         self.model = mujoco.MjModel.from_xml_path(XML_PATH)
         self.data = mujoco.MjData(self.model)
@@ -268,7 +222,6 @@ class MPIScannerEnvDist(gym.Env):
 
         act_dim = 3 if self.mode == "xyz" else 2
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(act_dim,), dtype=np.float32)
-        # ball(2) vel(2) ffp(2) rel(2) dist(1) wall_dist(1) u_rx(1) currents(3) -> 14
         self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(14,), dtype=np.float32)
 
         self.viewer = None
@@ -287,7 +240,6 @@ class MPIScannerEnvDist(gym.Env):
 
         mujoco.mj_forward(self.model, self.data)
 
-    # curriculum hook (called through VecEnv.env_method)
     def set_spawn_max(self, value):
         self.spawn_max = float(np.clip(value, 0.02, SPAWN_LIMIT))
 
@@ -332,8 +284,6 @@ class MPIScannerEnvDist(gym.Env):
         mujoco.mj_forward(self.model, self.data)
 
     def _sample_spawn(self, target_xy):
-        """Random spawn: uniform in the box, but within spawn_max of the
-        TARGET while the curriculum is active (spawn_max < SPAWN_LIMIT)."""
         for _ in range(300):
             if self.spawn_max >= SPAWN_LIMIT - 1e-9:
                 x = float(self.np_random.uniform(-SPAWN_LIMIT, SPAWN_LIMIT))
@@ -449,7 +399,6 @@ class MPIScannerEnvDist(gym.Env):
         ball_xy, ball_v = self._get_ball_state()
         dist = float(np.linalg.norm(self._target_xy - ball_xy))
 
-        # ---------------- Distance-minimization reward ----------------
         progress = float(self._prev_dist - dist)
         self._prev_dist = dist
         act_pen = float(np.sum(a3 * a3))
@@ -465,15 +414,14 @@ class MPIScannerEnvDist(gym.Env):
         reward -= W_SMOOTH * smooth_pen
         if dist < VEL_GATE_DIST:
             reward -= W_VEL * vel_pen
-        reward -= W_TIME                       # time penalty: encourages landing, not hovering
-        for shell_r, bonus in SHELL_BONUS.items():   # graded ladder toward the target
+        reward -= W_TIME
+        for shell_r, bonus in SHELL_BONUS.items():
             if dist < shell_r:
                 reward += bonus
         if success:
-            reward += TERMINAL_BONUS       # sparse bonus for reaching the goal
-        # NO /50 rescale (VecNormalize handles scaling)
+            reward += TERMINAL_BONUS
 
-        terminated = bool(success)                 # episode ends when goal reached
+        terminated = bool(success)
         truncated = bool((not terminated) and self.steps >= self.max_steps)
 
         info = {
@@ -516,9 +464,6 @@ def make_env(frameskip, maxsteps, drive_max, mode, spawn_max=SPAWN_LIMIT, render
     return _thunk
 
 
-# ---------------------------------------------------------------------------
-# Training: SAC (recommended) or PPO baseline, with VecNormalize + curriculum
-# ---------------------------------------------------------------------------
 def build_model(algo, env, seed, log_dir, total_timesteps):
     if algo == "sac":
         from stable_baselines3 import SAC
@@ -530,7 +475,7 @@ def build_model(algo, env, seed, log_dir, total_timesteps):
             policy_kwargs=dict(net_arch=[256, 256]),
             tensorboard_log=log_dir, device="auto",
         )
-    else:  # ppo baseline with the research-fixed hyperparameters
+    else:
         from stable_baselines3 import PPO
 
         def lin_sched(initial):
@@ -568,7 +513,6 @@ def train(algo, mode, total_timesteps, frameskip, maxsteps, drive_max, seed,
         def _on_step(self):
             infos = self.locals.get("infos", [])
             dones = self.locals.get("dones", None)
-            # curriculum: spawn radius 0.03 -> 0.13 over first 70% of budget
             if curriculum:
                 frac = min(1.0, self.num_timesteps / (0.7 * total_timesteps))
                 sm = 0.03 + frac * (SPAWN_LIMIT - 0.03)
@@ -611,9 +555,6 @@ def train(algo, mode, total_timesteps, frameskip, maxsteps, drive_max, seed,
           f"mean_final_dist(50) = {dm:.4f} m  (target={TARGET_OVERRIDE}, thresh={SUCCESS_THRESH} m)")
 
 
-# ---------------------------------------------------------------------------
-# Evaluation / play / record — all load the model + VecNormalize stats
-# ---------------------------------------------------------------------------
 def _load(algo, model_path):
     if algo == "sac":
         from stable_baselines3 import SAC
@@ -689,7 +630,7 @@ def record(algo, model_path, episodes, frameskip, maxsteps, drive_max, mode,
     import imageio
     model = _load(algo, model_path)
     venv = _norm_env(model_path, frameskip, maxsteps, drive_max, mode)
-    raw = venv.unwrapped.envs[0].unwrapped  # base env for rendering
+    raw = venv.unwrapped.envs[0].unwrapped
 
     raw.model.vis.global_.offwidth = max(int(raw.model.vis.global_.offwidth), width)
     raw.model.vis.global_.offheight = max(int(raw.model.vis.global_.offheight), height)

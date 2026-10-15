@@ -1,7 +1,7 @@
 # Reward Engineering for RL4MPI Steering
 
-Master's thesis **Reward Engineering for RL4MPI Steering** by **Rushik Borad**, Department of Computer Science, University of Koblenz, Health Data Intelligence Group.
-Supervisors: Prof. Dr. Anselm von Gladiß, M.Sc. Jan Herschel.
+Master's thesis **Reward Engineering for RL4MPI Steering** by **Rushik Borad**, student of University of Koblenz.
+Supervisors: Prof. Dr. Anselm von Gladiß, M.Sc. Jan Herschel, Department of Computer Science, University of Koblenz, Health Data Intelligence Group.
 
 **Read this first:** every folder contains an `experiment_summary.pdf` (step and part folders: `overview.pdf`) that explains in a few pages what was done, why, in which environment, with which parameters, and what the result says.
 

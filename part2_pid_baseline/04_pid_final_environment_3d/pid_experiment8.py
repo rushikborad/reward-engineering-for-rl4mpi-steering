@@ -1,14 +1,5 @@
-"""PID baseline in the Experiment 8 environment (same target, spawns and 100 evaluation starts).
-
-    py pid_experiment8.py --episodes 100
-
-Uses the PID from pid_controller.py but the Experiment 8 environment, so starts are never
-outside the workspace and the 100 start points are the same as for every trained reward
-(evaluation seed 10000). Writes experiment8_results/pid_episodes.csv and prints a summary.
-"""
 import sys as _sys
 from pathlib import Path as _Path
-# make the shared modules in <repo>/environment importable (added for the repository layout)
 _ENV = _Path(__file__).resolve().parent / "environment"
 _sys.path.insert(0, str(_ENV))
 import argparse, csv, math

@@ -1,4 +1,3 @@
-# easy_video.py
 import argparse
 import os
 import time
@@ -43,14 +42,12 @@ RX_AXIS = np.array([0.0, 0.0, 1.0], dtype=float)
 M_SAT = 1.0e-6
 M_K = 25.0
 
-# world bounds check (maze centered around 0,0)
 MAZE_LIMIT = 0.17
 TARGET_THRESH = 0.02
 
-# spawn near target but NOT inside success threshold
-SPAWN_MIN_DIST = 0.065   # must be > TARGET_THRESH
+SPAWN_MIN_DIST = 0.065
 SPAWN_MAX_DIST = 0.085
-SPAWN_MARGIN = 0.02      # keep away from outer wall
+SPAWN_MARGIN = 0.02
 
 
 def circular_coil_B(point, center, axis, radius, current, n_segments=N_SEGMENTS):
@@ -189,7 +186,6 @@ def rx_sensitivity_B(point, rx_center, rx_axis=RX_AXIS):
 
 
 class MPIScannerEnv(gym.Env):
-    # IMPORTANT: include rgb_array for RecordVideo
     metadata = {"render_modes": ["human", "rgb_array", "none"], "render_fps": 60}
 
     def __init__(self, render_mode="none", frame_skip=2, max_steps=300, drive_current_max=240.0, render_width=640, render_height=480):
@@ -210,7 +206,6 @@ class MPIScannerEnv(gym.Env):
 
         self.sphere_mass = float(self.model.body_mass[self.sphere_body_id])
 
-        # Slide joints move relative to this base, so convert world spawn -> qpos using this.
         self.sphere_base_xy = self.model.body_pos[self.sphere_body_id][:2].copy()
 
         self.j_sx = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "sphere_slide_x")
@@ -259,17 +254,14 @@ class MPIScannerEnv(gym.Env):
 
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(2,), dtype=np.float32)
 
-        # obs: ball_xy(2), ball_vel(2), ffp_xy(2), rel_to_target(2), u_rx(1), last_action(2)
         obs_dim = 2 + 2 + 2 + 2 + 1 + 2
         self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(obs_dim,), dtype=np.float32)
 
-        # rendering
         self.viewer = None
         self.renderer = None
         self.render_width = int(render_width)
         self.render_height = int(render_height)
 
-        # state
         self.I_drive_x = 0.0
         self.I_drive_y = 0.0
         self.ffp_xy = np.zeros(2, dtype=float)
@@ -370,7 +362,6 @@ class MPIScannerEnv(gym.Env):
         self.model.opt.timestep = float(DT)
         self.model.opt.iterations = int(ITERATIONS)
 
-        # FFP marker
         self.data.qpos[self.qadr_x] = 0.0
         self.data.qpos[self.qadr_y] = 0.0
         self.data.qpos[self.qadr_z] = float(Z_REF)
@@ -436,7 +427,6 @@ class MPIScannerEnv(gym.Env):
 
             mujoco.mj_step(self.model, self.data)
 
-        # update FFP marker for visualization
         self.data.qpos[self.qadr_x] = float(self.ffp_vis[0])
         self.data.qpos[self.qadr_y] = float(self.ffp_vis[1])
         self.data.qpos[self.qadr_z] = float(Z_REF)
@@ -493,7 +483,6 @@ class MPIScannerEnv(gym.Env):
         return self._obs(), float(reward), terminated, truncated, info
 
     def render(self):
-        # RecordVideo calls render() and expects a frame when render_mode == "rgb_array"
         if self.render_mode == "rgb_array":
             if self.renderer is None:
                 self.renderer = mujoco.Renderer(self.model, height=self.render_height, width=self.render_width)
@@ -566,7 +555,7 @@ def train_ppo(total_timesteps, log_dir, frameskip, maxsteps, drive_max, seed, sa
                 episode_trigger=lambda ep: (ep % int(record_every) == 0),
                 name_prefix="train"
             )
-        env = Monitor(env)  # important for proper episode boundaries + video
+        env = Monitor(env)
         return env
 
     env = DummyVecEnv([lambda: env_fn()])
@@ -647,7 +636,7 @@ def train_ppo(total_timesteps, log_dir, frameskip, maxsteps, drive_max, seed, sa
     finally:
         model.save(save_path)
         try:
-            env.close()  # IMPORTANT so video finalizes
+            env.close()
         except Exception:
             pass
         print(f"saved_model={save_path}", flush=True)
@@ -687,7 +676,6 @@ def main():
     p.add_argument("--save", type=str, default="ppo_mpi_scanner_video.zip")
     p.add_argument("--load", type=str, default="ppo_mpi_scanner_video.zip")
 
-    # video options
     p.add_argument("--video", action="store_true", help="record training videos")
     p.add_argument("--video_folder", type=str, default="videos")
     p.add_argument("--video_every", type=int, default=10, help="record every N episodes (0, N, 2N, ...)")

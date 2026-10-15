@@ -1,22 +1,6 @@
-"""Experiment 3: compare sparse, dense and PBRS rewards across SAC and PPO.
-
-The MuJoCo dynamics and training settings remain fixed while the reward type
-and learning algorithm are varied. Each run has a unique model, TensorBoard
-directory and CSV. This directly tests RQ3 from the thesis exposé.
-
-Recommended PowerShell command:
-
-    py train_experiment3.py --algorithms sac ppo --steps 200000 --seeds 0 1 2 3 4
-
-Quick smoke test:
-
-    py train_experiment3.py --algorithms sac ppo --steps 10000 --seeds 0 --eval-episodes 20
-"""
-
 from __future__ import annotations
 import sys as _sys
 from pathlib import Path as _Path
-# make the shared modules in <repo>/environment importable (added for the repository layout)
 _ENV = _Path(__file__).resolve().parent / "environment"
 _sys.path.insert(0, str(_ENV))
 
@@ -64,7 +48,6 @@ def make_env(args: argparse.Namespace, reward_type: str, seed: int) -> Experimen
 
 
 def evaluate_model(model, args: argparse.Namespace, reward_type: str, seed: int):
-    """Evaluate every reward using identical deterministic start seeds."""
     env = make_env(args, reward_type, seed)
     rows = []
     success_threshold = args.success_cm / 100.0
@@ -242,13 +225,10 @@ def read_csv_rows(path: Path) -> list[dict]:
 
 
 def normalised_success_auc(curve_rows: list[dict], total_steps: int) -> float:
-    """Compute the success-learning AUC without deprecated NumPy helpers."""
     if len(curve_rows) < 2 or total_steps <= 0:
         return math.nan
     x = np.asarray([float(row["step"]) for row in curve_rows], dtype=float)
     y = np.asarray([float(row["eval_success_rate"]) for row in curve_rows], dtype=float)
-    # Trapezoidal integration written explicitly for NumPy 2.4+, where the
-    # former np.trapz alias is no longer available.
     area = float(np.sum(0.5 * (y[1:] + y[:-1]) * np.diff(x)))
     return area / float(total_steps)
 

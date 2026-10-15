@@ -3,50 +3,32 @@ import numpy as np
 import mujoco
 import mujoco.viewer
 
-# ------------------------------------------------------------
-# CONFIG
-# ------------------------------------------------------------
 
 MU0 = 4e-7 * np.pi
 XML_PATH = str(__import__("pathlib").Path(__file__).resolve().parent / "../xml_models/mpi_ffl.xml")
 
-# Coil geometry
-COIL_RADIUS = 0.04  # meters
+COIL_RADIUS = 0.04
 
-# Selection field (gradient) currents (DC-like, anti-Helmholtz)
-I_SEL = 60.0  # Amps (slightly reduced so drive has more effect)
+I_SEL = 60.0
 
-# Drive field (bias) currents (AC-like, Helmholtz-like)
-I_DRIVE_AMP = 80.0    # Amps (stronger so FFL moves clearly)
-DRIVE_FREQ_HZ = 0.3   # Hz
+I_DRIVE_AMP = 80.0
+DRIVE_FREQ_HZ = 0.3
 
-# Force: spring strength towards FFL
-K_POS = 12.0          # N/m (stronger pull to FFL)
+K_POS = 12.0
 
-# Safety: max force magnitude
-F_MAX = 8.0           # N
+F_MAX = 8.0
 
-# Sampling range to search FFL along x (within walls)
 X_MIN = -0.23
 X_MAX =  0.23
-N_FFL_SAMPLES = 61    # more samples → smoother FFL
+N_FFL_SAMPLES = 61
 
-
-# ------------------------------------------------------------
-# Biot–Savart: B field from a circular coil
-# ------------------------------------------------------------
 
 def circular_coil_B(point, center, axis, radius, current, n_segments=60):
-    """
-    Approximate B-field at 'point' from a circular coil using Biot–Savart:
-      dB = μ0 I / (4π) * (dl × r_vec) / |r_vec|^3
-    """
     point = np.asarray(point, dtype=float)
     center = np.asarray(center, dtype=float)
     axis = np.asarray(axis, dtype=float)
     axis = axis / (np.linalg.norm(axis) + 1e-12)
 
-    # Orthonormal basis e1,e2 spanning the coil plane
     if abs(axis[2]) < 0.9:
         tmp = np.array([0.0, 0.0, 1.0])
     else:
@@ -76,25 +58,7 @@ def circular_coil_B(point, center, axis, radius, current, n_segments=60):
     return B
 
 
-# ------------------------------------------------------------
-# Currents in all coils: selection + drive (dynamic voltages)
-# ------------------------------------------------------------
-
 def compute_currents(t: float):
-    """
-    Currents at simulation time t.
-
-    Selection pair (anti-Helmholtz, gradient source):
-        sel_left  = +I_SEL
-        sel_right = -I_SEL
-
-    Drive pair (Helmholtz-like, time-varying bias):
-        drv_left  = I_drive(t)
-        drv_right = I_drive(t)
-
-    I_drive(t) = I_DRIVE_AMP * sin(2π f t + φ0)
-    """
-    # add phase so at t=0 FFL is already shifted (no perfect symmetry start)
     phase = np.pi / 2.0
     I_drive = I_DRIVE_AMP * np.sin(2.0 * np.pi * DRIVE_FREQ_HZ * t + phase)
 
@@ -106,14 +70,7 @@ def compute_currents(t: float):
     }
 
 
-# ------------------------------------------------------------
-# Total B-field from ALL coils at a point
-# ------------------------------------------------------------
-
 def compute_B_total(point, data, site_ids, currents):
-    """
-    Compute total Biot–Savart B-field at 'point' from all coils.
-    """
     B_total = np.zeros(3, dtype=float)
 
     for name, site_id in site_ids.items():
@@ -137,19 +94,8 @@ def compute_B_total(point, data, site_ids, currents):
     return B_total
 
 
-# ------------------------------------------------------------
-# Field-free line position from Bx (Biot–Savart)
-# ------------------------------------------------------------
-
 def estimate_ffl_x_from_Bx(z_ref, data, site_ids, currents,
                            x_min=X_MIN, x_max=X_MAX, num_samples=N_FFL_SAMPLES):
-    """
-    Sample Bx along (x, y=0, z=z_ref) between x_min and x_max
-    and return the x where |Bx| is minimal.
-
-    This approximates the field-free line along x, focusing on
-    the component of B along the gradient / selection direction.
-    """
     xs = np.linspace(x_min, x_max, num_samples)
     best_x = 0.0
     best_val = None
@@ -157,7 +103,7 @@ def estimate_ffl_x_from_Bx(z_ref, data, site_ids, currents,
     for x in xs:
         point = np.array([x, 0.0, z_ref])
         B = compute_B_total(point, data, site_ids, currents)
-        Bx = B[0]  # x-component of B
+        Bx = B[0]
         val = abs(Bx)
         if best_val is None or val < best_val:
             best_val = val
@@ -166,20 +112,7 @@ def estimate_ffl_x_from_Bx(z_ref, data, site_ids, currents,
     return best_x, best_val
 
 
-# ------------------------------------------------------------
-# Force model: sphere is attracted towards FFL in x
-# ------------------------------------------------------------
-
 def compute_force_to_ffl(sphere_pos, x_ffl):
-    """
-    Spring-like force that pulls the sphere towards the field-free line:
-
-        F_x = K_POS * (x_ffl - x_sphere)
-        F_y = 0
-        F_z = 0
-
-    Then clipped to |F| <= F_MAX.
-    """
     x = sphere_pos[0]
 
     Fx = K_POS * (x_ffl - x)
@@ -187,7 +120,6 @@ def compute_force_to_ffl(sphere_pos, x_ffl):
     Fz = 0.0
     F = np.array([Fx, Fy, Fz], dtype=float)
 
-    # Clip magnitude
     norm = np.linalg.norm(F)
     if norm > F_MAX:
         F *= F_MAX / (norm + 1e-12)
@@ -195,16 +127,9 @@ def compute_force_to_ffl(sphere_pos, x_ffl):
     return F
 
 
-# ------------------------------------------------------------
-# Collision logging (walls & floor)
-# ------------------------------------------------------------
-
 _prev_contacts = set()
 
 def log_new_collisions(model, data):
-    """
-    Print each new collision pair once when it starts.
-    """
     global _prev_contacts
     current = set()
 
@@ -220,15 +145,10 @@ def log_new_collisions(model, data):
     _prev_contacts = current
 
 
-# ------------------------------------------------------------
-# Main simulation
-# ------------------------------------------------------------
-
 def main():
     model = mujoco.MjModel.from_xml_path(XML_PATH)
     data = mujoco.MjData(model)
 
-    # IDs
     sphere_body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "sphere")
 
     site_ids = {
@@ -247,44 +167,33 @@ def main():
             step_start = time.time()
             t_sim = data.time
 
-            # Sphere position
             sphere_pos = data.xpos[sphere_body_id].copy()
 
-            # 1) Currents in all coils (selection + drive)  --> dynamic voltages
             currents = compute_currents(t_sim)
 
-            # 2) FFL position from Biot–Savart Bx          --> field-free line from Bx
-            z_ref = sphere_pos[2]  # sample at sphere height
+            z_ref = sphere_pos[2]
             x_ffl, Bx_min = estimate_ffl_x_from_Bx(z_ref, data, site_ids, currents)
 
-            # 3) Force pulling sphere toward FFL           --> sphere follows moving FFL
             F = compute_force_to_ffl(sphere_pos, x_ffl)
 
-            # Apply force
             data.xfrc_applied[:] = 0.0
             data.xfrc_applied[sphere_body_id, 0:3] = F
 
-            # Step physics
             mujoco.mj_step(model, data)
 
-            # Log new collisions (sphere with walls/floor)
             log_new_collisions(model, data)
 
-            # Occasionally print debug info: FFL position and Bx at minimum
             if int(t_sim) != int(last_print_t):
                 last_print_t = t_sim
                 print(f"t={t_sim:5.2f}  x_ffl={x_ffl:+.3f}  min|Bx|={Bx_min:.3e}  F={F}")
 
-            # Update viewer
             viewer.sync()
 
-            # Real-time pacing
             dt = model.opt.timestep
             to_sleep = dt - (time.time() - step_start)
             if to_sleep > 0:
                 time.sleep(to_sleep)
 
-            # Stop after ~60 s
             if time.time() - start_walltime > 450.0:
                 break
 

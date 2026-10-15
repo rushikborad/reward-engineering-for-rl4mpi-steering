@@ -1,42 +1,3 @@
-"""
-reward tuning — Hyperparameter Fitting for Reward Constants
-=====================================================
-From "What's Next" (Thesis meeting 3, 30-06-2026):
-
-    The 5 reward coefficients (x10, x0.02, x0.01, x0.002, +/-50) were chosen
-    manually. Run a systematic sweep (grid search or Optuna) to find values
-    that further improve convergence speed and final success rate.
-
-Changes requested on top of the original easy.py:
-  1. FIXED START: the yellow sphere (microrobot) always spawns at world (0, 0)
-     -> no more random ring-spawn near the target.
-  2. EXACT FINISH: success now means the yellow sphere sits EXACTLY on the
-     green target. Implemented as:
-        - a very tight positional threshold (default 5 mm, was 20 mm), AND
-        - the sphere must be nearly at rest (|v| < SETTLE_VEL) so it has
-          truly *stopped* on the target, not just flown through it.
-     On success the sphere is snapped to the exact target coordinates so the
-     final rendered frame shows yellow perfectly centered on green.
-
-Critic fixes from reward tuning (this meeting) are kept:
-     reward / 50 rescale, vf_coef = 0.7, clip_range_vf = 0.2, 100K default.
-
-Usage
------
-  # Optuna sweep over the 5 reward constants (recommended):
-  python reward_tuning_2d.py --tune --n_trials 30 --trial_timesteps 40000
-
-  # Simple grid search fallback (no optuna needed):
-  python reward_tuning_2d.py --grid --trial_timesteps 40000
-
-  # Final training with the best (or default) constants:
-  python reward_tuning_2d.py --train --timesteps 100000 \
-      --w_progress 10 --w_act 0.02 --w_smooth 0.01 --w_vel 0.002 --terminal 50
-
-  # Watch the trained agent (yellow ends exactly on green):
-  python reward_tuning_2d.py --play --load ppo_reward_tuning.zip
-"""
-
 import argparse
 import json
 import os
@@ -83,15 +44,11 @@ M_K = 25.0
 
 MAZE_LIMIT = 0.17
 
-# ---------------------------------------------------------------------------
-# NEW (user request): fixed start + "exact" landing on the green target
-# ---------------------------------------------------------------------------
-START_XY_WORLD = np.array([0.0, 0.0], dtype=float)  # yellow sphere start
-TARGET_THRESH = 0.005    # 5 mm  -> center of yellow on center of green
-SETTLE_VEL = 0.01        # m/s   -> must be (almost) stopped on the target
-SNAP_ON_SUCCESS = True   # place yellow EXACTLY on green in the final frame
+START_XY_WORLD = np.array([0.0, 0.0], dtype=float)
+TARGET_THRESH = 0.005
+SETTLE_VEL = 0.01
+SNAP_ON_SUCCESS = True
 
-# Default (manual) reward constants — the baseline being swept in reward tuning
 DEFAULT_REWARD = dict(
     w_progress=10.0,
     w_act=0.02,
@@ -99,12 +56,9 @@ DEFAULT_REWARD = dict(
     w_vel=0.002,
     terminal=50.0,
 )
-REWARD_SCALE = 50.0  # reward tuning critic fix: divide the whole reward by 50
+REWARD_SCALE = 50.0
 
 
-# ---------------------------------------------------------------------------
-# Physics helpers (unchanged from easy.py)
-# ---------------------------------------------------------------------------
 def circular_coil_B(point, center, axis, radius, current, n_segments=N_SEGMENTS):
     point = np.asarray(point, dtype=float)
     center = np.asarray(center, dtype=float)
@@ -240,13 +194,7 @@ def rx_sensitivity_B(point, rx_center, rx_axis=RX_AXIS):
     return circular_coil_B(point, rx_center, rx_axis, RX_RADIUS, I_eff)
 
 
-# ---------------------------------------------------------------------------
-# Environment (reward tuning version)
-# ---------------------------------------------------------------------------
 class MPIScannerEnvG2(gym.Env):
-    """MPI steering env with fixed (0,0) start, exact-target success, and
-    parametrised reward constants for the reward tuning hyperparameter sweep."""
-
     metadata = {"render_modes": ["human", "none"], "render_fps": 60}
 
     def __init__(self, render_mode="none", frame_skip=2, max_steps=500,
@@ -258,9 +206,9 @@ class MPIScannerEnvG2(gym.Env):
         self.frame_skip = int(frame_skip)
         self.max_steps = int(max_steps)
         self.drive_current_max = float(drive_current_max)
-        self.target_thresh = float(target_thresh)   # curriculum: 0.02 -> 0.01 -> 0.005
-        self.settle_vel = float(settle_vel)         # set very large to disable
-        self.time_penalty = float(time_penalty)     # per-step cost (pre /50 scale)
+        self.target_thresh = float(target_thresh)
+        self.settle_vel = float(settle_vel)
+        self.time_penalty = float(time_penalty)
 
         rp = dict(DEFAULT_REWARD)
         if reward_params:
@@ -349,7 +297,6 @@ class MPIScannerEnvG2(gym.Env):
 
         mujoco.mj_forward(self.model, self.data)
 
-    # -- helpers -----------------------------------------------------------
     def _currents_from_action(self, action):
         ax = float(np.clip(action[0], -1.0, 1.0))
         ay = float(np.clip(action[1], -1.0, 1.0))
@@ -376,7 +323,6 @@ class MPIScannerEnvG2(gym.Env):
         return np.array([float(p[0]), float(p[1])], dtype=float)
 
     def _set_ball_world_xy(self, x, y):
-        """Place the yellow sphere at an exact WORLD (x, y)."""
         self.data.qpos[self.qadr_sx] = float(x) - float(self.sphere_base_xy[0])
         self.data.qpos[self.qadr_sy] = float(y) - float(self.sphere_base_xy[1])
         self.data.qvel[self.dof_sx] = 0.0
@@ -413,7 +359,6 @@ class MPIScannerEnvG2(gym.Env):
             self.I_drive_y / self.drive_current_max,
         ], dtype=np.float32)
 
-    # -- gym API -----------------------------------------------------------
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
 
@@ -421,7 +366,6 @@ class MPIScannerEnvG2(gym.Env):
         self.model.opt.timestep = float(DT)
         self.model.opt.iterations = int(ITERATIONS)
 
-        # FFP marker
         self.data.qpos[self.qadr_x] = 0.0
         self.data.qpos[self.qadr_y] = 0.0
         self.data.qpos[self.qadr_z] = float(Z_REF)
@@ -436,7 +380,6 @@ class MPIScannerEnvG2(gym.Env):
 
         self._target_xy = self._get_target_xy()
 
-        # --- FIXED START at world (0, 0), as requested ---
         self._set_ball_world_xy(START_XY_WORLD[0], START_XY_WORLD[1])
 
         self.prev_flux = 0.0
@@ -495,7 +438,6 @@ class MPIScannerEnvG2(gym.Env):
 
         out_of_bounds = (abs(ball_xy[0]) > MAZE_LIMIT) or (abs(ball_xy[1]) > MAZE_LIMIT)
 
-        # --- EXACT-TARGET success: tight radius AND (almost) at rest ---
         success = (dist < self.target_thresh) and (speed < self.settle_vel)
 
         timeout = self.steps >= self.max_steps
@@ -509,22 +451,20 @@ class MPIScannerEnvG2(gym.Env):
 
         vel_pen = float(ball_v[0] * ball_v[0] + ball_v[1] * ball_v[1])
 
-        # --- reward tuning parametrised reward (sweep targets these 5 constants) ---
         reward = self.w_progress * progress
         reward -= self.w_act * act_pen
         reward -= self.w_smooth * smooth_pen
         reward -= self.w_vel * vel_pen
-        reward -= self.time_penalty  # standing still (e.g. stuck on a wall) now costs
+        reward -= self.time_penalty
 
         if success:
             reward += self.terminal
         if out_of_bounds:
             reward -= self.terminal
 
-        reward = reward / REWARD_SCALE  # critic fix from this meeting
+        reward = reward / REWARD_SCALE
 
         if success and SNAP_ON_SUCCESS:
-            # Final frame: yellow EXACTLY on green (visual + logged position).
             self._set_ball_world_xy(self._target_xy[0], self._target_xy[1])
             ball_xy, ball_v = self._get_ball_state()
             dist = 0.0
@@ -579,9 +519,6 @@ def make_env(render_mode, frameskip, maxsteps, drive_max, reward_params=None, en
     return _thunk
 
 
-# ---------------------------------------------------------------------------
-# PPO training (critic-fix settings baked in)
-# ---------------------------------------------------------------------------
 def build_ppo(env, seed, log_dir=None):
     from stable_baselines3 import PPO
     return PPO(
@@ -597,8 +534,8 @@ def build_ppo(env, seed, log_dir=None):
         learning_rate=3e-4,
         clip_range=0.2,
         ent_coef=0.0,
-        vf_coef=0.7,          # reward tuning critic fix
-        clip_range_vf=0.2,    # reward tuning critic fix
+        vf_coef=0.7,
+        clip_range_vf=0.2,
         max_grad_norm=0.5,
         tensorboard_log=log_dir,
         device="auto",
@@ -606,9 +543,6 @@ def build_ppo(env, seed, log_dir=None):
 
 
 class EpisodeStatsCallback:
-    """Factory producing an SB3 callback that tracks success rate and
-    mean final distance, optionally reporting to an Optuna trial."""
-
     def __new__(cls, print_every_steps=5000, trial=None, report_every=10000):
         from stable_baselines3.common.callbacks import BaseCallback
 
@@ -650,7 +584,6 @@ class EpisodeStatsCallback:
                     print(f"steps={self.num_timesteps} sps={sps:.1f} "
                           f"success_rate(50)={sr:.2f} mean_final_dist(50)={dm:.3f}", flush=True)
 
-                # Optuna pruning hook
                 if self.trial is not None and (self.num_timesteps - self.last_report) >= self.report_every:
                     self.last_report = self.num_timesteps
                     score = self._score()
@@ -665,7 +598,6 @@ class EpisodeStatsCallback:
                 dm = float(np.nanmean(self.ep_dist_end[-50:])) if self.ep_dist_end else 0.2
                 if np.isnan(dm):
                     dm = 0.2
-                # Higher is better: success rate dominant, distance tiebreaker.
                 return sr - dm
 
         return _CB()
@@ -709,9 +641,6 @@ def run_training(reward_params, total_timesteps, frameskip, maxsteps, drive_max,
     return sr, dm, cb._score()
 
 
-# ---------------------------------------------------------------------------
-# reward tuning: the sweep itself
-# ---------------------------------------------------------------------------
 def tune_optuna(n_trials, trial_timesteps, frameskip, maxsteps, drive_max, seed,
                 study_name="reward_tuning_constants", out_json="reward_tuning_best_params.json"):
     import optuna
@@ -751,7 +680,6 @@ def tune_optuna(n_trials, trial_timesteps, frameskip, maxsteps, drive_max, seed,
 
 def tune_grid(trial_timesteps, frameskip, maxsteps, drive_max, seed,
               out_json="reward_tuning_grid_results.json"):
-    """Coarse grid around the manual values — no extra dependencies."""
     grid = {
         "w_progress": [5.0, 10.0, 20.0],
         "w_act": [0.01, 0.02, 0.05],
@@ -759,8 +687,6 @@ def tune_grid(trial_timesteps, frameskip, maxsteps, drive_max, seed,
         "w_vel": [0.001, 0.002],
         "terminal": [25.0, 50.0],
     }
-    # Vary one axis at a time around the manual baseline (full grid = 72 runs,
-    # too expensive; one-at-a-time = 12 runs and still tells you sensitivity).
     results = []
     baseline = dict(DEFAULT_REWARD)
     tried = set()
@@ -789,25 +715,14 @@ def tune_grid(trial_timesteps, frameskip, maxsteps, drive_max, seed,
     return results[0]["params"] if results else baseline
 
 
-# ---------------------------------------------------------------------------
-# Play: watch yellow start at (0,0) and end EXACTLY on green
-# ---------------------------------------------------------------------------
 def demo_sim(frameskip, maxsteps, drive_max, env_kwargs=None, episodes=3):
-    """Scripted physics demo — NO trained model needed.
-
-    Each step we evaluate 8 candidate drive-coil actions, compute the actual
-    magnetic force they would produce at the ball's position, and pick the
-    one best aligned with where we want to go (with velocity damping so the
-    ball brakes and settles instead of overshooting). This is robust to the
-    sign convention of the FFP/gradient force.
-    """
     env = MPIScannerEnvG2(render_mode="human", frame_skip=frameskip,
                           max_steps=maxsteps, drive_current_max=drive_max,
                           **(env_kwargs or {}))
 
     angles = np.linspace(0.0, 2.0 * np.pi, 8, endpoint=False)
     candidates = [np.array([np.cos(a), np.sin(a)], dtype=np.float32) for a in angles]
-    candidates.append(np.zeros(2, dtype=np.float32))  # "coast" option
+    candidates.append(np.zeros(2, dtype=np.float32))
 
     for ep in range(episodes):
         obs, _ = env.reset()
@@ -816,13 +731,11 @@ def demo_sim(frameskip, maxsteps, drive_max, env_kwargs=None, episodes=3):
             to_target = env._target_xy - ball_xy
             dist = float(np.linalg.norm(to_target))
 
-            # Desired push: toward target, minus damping so we can stop on it.
             desired = to_target - 0.8 * ball_v
             dn = float(np.linalg.norm(desired))
             if dn > 1e-9:
                 desired = desired / dn
 
-            # Scale action magnitude down near the target (gentle final approach)
             mag = float(np.clip(dist / 0.05, 0.15, 1.0))
 
             ball_pos3 = np.array([ball_xy[0], ball_xy[1], Z_REF], dtype=float)
@@ -844,16 +757,13 @@ def demo_sim(frameskip, maxsteps, drive_max, env_kwargs=None, episodes=3):
                 print(f"[demo ep {ep+1}] success={info['success']} dist={info['dist']:.4f} "
                       f"ball={info['ball_xy_world']} target={info['target_xy_world']}", flush=True)
                 if info["success"]:
-                    time.sleep(2.0)  # hold: yellow exactly on green
+                    time.sleep(2.0)
                 break
     env.close()
 
 
 def play_ppo(model_path, frameskip, maxsteps, drive_max, reward_params=None,
              env_kwargs=None, episodes=0, deterministic=True):
-    """Live viewer playback. episodes=0 -> loop forever.
-    deterministic=False -> sample actions like during training, so each
-    episode differs even with the fixed (0,0) start."""
     from stable_baselines3 import PPO
 
     env = MPIScannerEnvG2(render_mode="human", frame_skip=frameskip, max_steps=maxsteps,
@@ -879,7 +789,7 @@ def play_ppo(model_path, frameskip, maxsteps, drive_max, reward_params=None,
                 flush=True
             )
             if ok:
-                time.sleep(1.5)  # hold the final frame: yellow exactly on green
+                time.sleep(1.5)
             if episodes and done_eps >= episodes:
                 print(f"\n===== play summary: {n_success}/{done_eps} success, "
                       f"mean_final_dist={np.nanmean(final_dists):.4f} m =====", flush=True)
@@ -891,12 +801,6 @@ def play_ppo(model_path, frameskip, maxsteps, drive_max, reward_params=None,
 def record_ppo(model_path, frameskip, maxsteps, drive_max, reward_params=None,
                env_kwargs=None, episodes=1, out_path="reward_tuning_episode.mp4",
                width=800, height=600, video_fps=30):
-    """Run the trained model through WHOLE episodes offscreen and save an MP4.
-
-    Requires:  pip install imageio imageio-ffmpeg
-    Top-down camera over the arena; one frame per env step; on success the
-    final frame (yellow exactly on green) is held for ~1.5 s.
-    """
     import imageio
     from stable_baselines3 import PPO
 
@@ -909,7 +813,7 @@ def record_ppo(model_path, frameskip, maxsteps, drive_max, reward_params=None,
     cam = mujoco.MjvCamera()
     cam.lookat[:] = [0.0, 0.0, 0.03]
     cam.distance = 0.75
-    cam.elevation = -90.0   # top-down view of the arena
+    cam.elevation = -90.0
     cam.azimuth = 90.0
 
     frames = []
@@ -961,13 +865,11 @@ def main():
     p.add_argument("--load", type=str, default="ppo_reward_tuning.zip")
     p.add_argument("--best_json", type=str, default="reward_tuning_best_params.json",
                    help="if this file exists, --train/--play use its constants")
-    # manual overrides of the 5 constants
     p.add_argument("--w_progress", type=float, default=None)
     p.add_argument("--w_act", type=float, default=None)
     p.add_argument("--w_smooth", type=float, default=None)
     p.add_argument("--w_vel", type=float, default=None)
     p.add_argument("--terminal", type=float, default=None)
-    # NEW: success-condition and stall-fix knobs
     p.add_argument("--thresh", type=float, default=TARGET_THRESH,
                    help="success radius in meters (curriculum: 0.02 -> 0.01 -> 0.005)")
     p.add_argument("--settle_vel", type=float, default=SETTLE_VEL,
@@ -982,7 +884,6 @@ def main():
                    help="timesteps per curriculum stage")
     args = p.parse_args()
 
-    # assemble reward params: defaults <- best_json <- CLI overrides
     reward_params = dict(DEFAULT_REWARD)
     if os.path.exists(args.best_json):
         with open(args.best_json) as f:
@@ -998,8 +899,6 @@ def main():
                       time_penalty=args.time_penalty)
 
     if args.curriculum:
-        # Stage 1: easy success radius, no stop condition, anti-stall penalty.
-        # Stages 2-3: tighten radius, then require a genuine stop on the target.
         stages = [
             dict(target_thresh=0.020, settle_vel=999.0, time_penalty=args.time_penalty or 0.02),
             dict(target_thresh=0.010, settle_vel=0.05,  time_penalty=args.time_penalty or 0.02),
@@ -1013,7 +912,7 @@ def main():
                                      log_dir=os.path.join(args.logdir, f"stage{i}"),
                                      save_path=args.save, env_kwargs=ek, resume_from=resume)
             print(f"stage {i} done: success_rate(50)={sr:.2f} mean_final_dist(50)={dm:.3f}")
-            resume = args.save  # carry the same model into the next stage
+            resume = args.save
     elif args.tune:
         best = tune_optuna(args.n_trials, args.trial_timesteps, args.frameskip,
                            args.maxsteps, args.drive_max, args.seed)

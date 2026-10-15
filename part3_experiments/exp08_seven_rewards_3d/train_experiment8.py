@@ -1,29 +1,6 @@
-"""Experiment 8: every reward design, in the same environment as Experiments 1-3.
-
-Reward designs (waypoint, shell, well, rings by default; sparse, dense, pbrs are also
-available so everything can be re-run in one place) are trained with SAC and PPO under
-exactly the Experiment 1/3 protocol: target (-2,-5,10) cm, spawn 3-10 cm, success 2 cm,
-400-step episodes, 200,000 training steps, identical SAC/PPO settings, evaluation of 100
-deterministic episodes (evaluation seed 10000) every 25,000 steps, 5 seeds.
-Because the evaluation seeds match, every reward is tested from the SAME 100 start points.
-
-Comparable metric for ALL rewards: eval_threshold_rate (closest distance <= 2 cm).
-For the 'rings' reward the episode continues past 2 cm (it ends on a 15-step hold inside
-1 cm), so eval_precision_rate / info['precision'] reports the 1 cm hold separately.
-
-Recommended PowerShell command (40 runs):
-
-    py train_experiment8.py --algorithms sac ppo --rewards waypoint shell well rings --seeds 0 1 2 3 4 --steps 200000 --eval-episodes 100
-
-Quick smoke test:
-
-    py train_experiment8.py --algorithms sac ppo --rewards waypoint --seeds 0 --steps 10000 --eval-episodes 20
-"""
-
 from __future__ import annotations
 import sys as _sys
 from pathlib import Path as _Path
-# make the shared modules in <repo>/environment importable (added for the repository layout)
 _ENV = _Path(__file__).resolve().parent / "environment"
 _sys.path.insert(0, str(_ENV))
 
@@ -39,12 +16,10 @@ import numpy as np
 
 from experiment8_env import Experiment8Env
 
-# --- SAFETY CHECK: refuse to run if starts can fall outside the workspace -----
 import inspect as _inspect
 if "spawn_rejections" not in _inspect.getsource(Experiment8Env.reset):
     raise RuntimeError("experiment8_env.py is missing the spawn-rejection check; do not train with it.")
 del _inspect
-# ------------------------------------------------------------------------------
 
 
 REWARD_TYPES = ("waypoint", "shell", "well", "rings", "sparse", "dense", "pbrs")
@@ -79,7 +54,6 @@ def make_env(args: argparse.Namespace, reward_type: str, seed: int) -> Experimen
 
 
 def evaluate_model(model, args: argparse.Namespace, reward_type: str, seed: int):
-    """Evaluate every reward using identical deterministic start seeds."""
     env = make_env(args, reward_type, seed)
     rows = []
     success_threshold = args.success_cm / 100.0
@@ -257,13 +231,10 @@ def read_csv_rows(path: Path) -> list[dict]:
 
 
 def normalised_success_auc(curve_rows: list[dict], total_steps: int) -> float:
-    """Compute the success-learning AUC without deprecated NumPy helpers."""
     if len(curve_rows) < 2 or total_steps <= 0:
         return math.nan
     x = np.asarray([float(row["step"]) for row in curve_rows], dtype=float)
     y = np.asarray([float(row["eval_success_rate"]) for row in curve_rows], dtype=float)
-    # Trapezoidal integration written explicitly for NumPy 2.4+, where the
-    # former np.trapz alias is no longer available.
     area = float(np.sum(0.5 * (y[1:] + y[:-1]) * np.diff(x)))
     return area / float(total_steps)
 

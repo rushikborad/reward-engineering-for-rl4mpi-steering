@@ -1,18 +1,6 @@
-"""Experiment 7: environmental-force effects under different rewards.
-
-This experiment trains SAC separately for every reward/force combination:
-  rewards: dense, sparse, pbrs
-  forces: clean, gravity, blood, roughness, combined
-
-The same force profile is used during training and evaluation for each run.
-One seed is sufficient for the requested exploratory comparison, but the
-result should be reported as a pilot study rather than a multi-seed estimate.
-"""
-
 from __future__ import annotations
 import sys as _sys
 from pathlib import Path as _Path
-# make the shared modules in <repo>/environment importable (added for the repository layout)
 _ENV = _Path(__file__).resolve().parent / "environment"
 _sys.path.insert(0, str(_ENV))
 
@@ -149,8 +137,6 @@ def evaluate(model, args, profile_name, profile, reward_type, seed, episodes=Non
 
 
 class EvalCurveCallback:
-    """Small callback that logs success and distance to TensorBoard and CSV."""
-
     def __init__(self, profile, args, reward_type, profile_name, seed):
         from stable_baselines3.common.callbacks import BaseCallback
 
@@ -247,7 +233,6 @@ def run_condition(args, reward_type, profile_name, profile, seed, summary):
     env.close()
 
     curve_path = Path(args.results_dir) / f"{run_id}_learning_curve.csv"
-    # The callback instance used by SB3 is stored in CallbackList; retrieve its curve.
     curve_rows = callbacks.callbacks[1].curve
     csv_write(curve_path, curve_rows)
 

@@ -7,9 +7,6 @@ import mujoco.viewer
 import gymnasium as gym
 from gymnasium import spaces
 
-# -----------------------------
-# Constants (shared)
-# -----------------------------
 MU0 = 4e-7 * np.pi
 XML_PATH = str(__import__("pathlib").Path(__file__).resolve().parent / "../xml_models/easy_setup.xml")
 
@@ -52,9 +49,6 @@ SPAWN_MAX_DIST = 0.085
 SPAWN_MARGIN = 0.02
 
 
-# -----------------------------
-# Physics helpers (shared)
-# -----------------------------
 def circular_coil_B(point, center, axis, radius, current, n_segments=N_SEGMENTS):
     point = np.asarray(point, dtype=float)
     center = np.asarray(center, dtype=float)
@@ -190,9 +184,6 @@ def rx_sensitivity_B(point, rx_center, rx_axis=RX_AXIS):
     return circular_coil_B(point, rx_center, rx_axis, RX_RADIUS, I_eff)
 
 
-# -----------------------------
-# Environment (shared)
-# -----------------------------
 class MPIScannerEnv(gym.Env):
     metadata = {"render_modes": ["human", "none"], "render_fps": 60}
 
@@ -364,12 +355,10 @@ class MPIScannerEnv(gym.Env):
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
 
-        # Keep viewer stable: reset the existing data object
         mujoco.mj_resetData(self.model, self.data)
         self.model.opt.timestep = float(DT)
         self.model.opt.iterations = int(ITERATIONS)
 
-        # FFP marker
         self.data.qpos[self.qadr_x] = 0.0
         self.data.qpos[self.qadr_y] = 0.0
         self.data.qpos[self.qadr_z] = float(Z_REF)
@@ -514,13 +503,7 @@ def make_env(render_mode, frameskip, maxsteps, drive_max):
     return _thunk
 
 
-# -----------------------------
-# Algo factory + unified train/play
-# -----------------------------
 def build_model(algo: str, env, log_dir: str, seed: int):
-    """
-    Returns (model, algo_name) where model is a SB3 model instance.
-    """
     algo = algo.lower().strip()
 
     if algo == "ppo":
@@ -681,7 +664,6 @@ def main():
     p.add_argument("--load", type=str, default="mpi_model_interchangable.zip")
     args = p.parse_args()
 
-    # Separate logs/models per algo by default
     logdir = args.logdir
     save_path = args.save
     load_path = args.load

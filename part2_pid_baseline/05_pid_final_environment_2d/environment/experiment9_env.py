@@ -1,14 +1,3 @@
-"""Experiment 9 — the 2D version of the focus-coil environment.
-
-This is the SAME environment type as the 3D experiments (Experiments 1-3 and 8): the same MuJoCo model, the same
-book-calibrated focus-field dynamics (the agent commands the field-free point; the robot is pulled toward it), the same
-target (-2, -5, 10) cm, the same 3-10 cm start distances, the same 2 cm success test, 400-step episodes, and the SAME reward
-code for all seven rewards (sparse, dense, pbrs, waypoint, shell, well, rings) inherited from experiment8_env.py.
-
-The only difference is the dimension: the robot is kept in the horizontal plane through the target (z = 10 cm) and the agent
-controls only the x and y focus-field channels (2-D action). Start points are sampled on a ring of radius 3-10 cm around the
-target in that plane (never outside the workspace). The 14-D observation keeps its layout; its z entries stay constant.
-"""
 from __future__ import annotations
 
 import mujoco
@@ -25,7 +14,6 @@ class Experiment9Env(Experiment8Env):
         self.action_space = spaces.Box(-1, 1, shape=(2,), dtype=np.float32)
 
     def reset(self, *, seed=None, options=None):
-        # base reset: seeds the generator, resets MuJoCo, places the target marker (its 3-D start point is replaced below)
         MPI3DBookEnv.reset(self, seed=seed, options=options)
         rejected = 0
         for attempt in range(200):

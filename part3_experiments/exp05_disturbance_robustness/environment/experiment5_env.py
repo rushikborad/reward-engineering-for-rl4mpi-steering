@@ -1,18 +1,3 @@
-"""Experiment 5 disturbance wrapper for the book-based MuJoCo MPI task.
-
-The underlying environment is unchanged.  This wrapper tests robustness by
-injecting four independently configurable effects:
-
-* Gaussian sensor noise in the 14-D observation;
-* Gaussian actuator noise in the normalized focus/FFP command;
-* a fixed one-episode actuator bias (calibration error);
-* an integer command delay.
-
-The reward and success test still use the true MuJoCo state, as they would in
-simulation.  Only what the policy observes and the command actually applied
-to the field model are disturbed.
-"""
-
 from __future__ import annotations
 
 from collections import deque
@@ -61,9 +46,6 @@ class Experiment5Env(MPI3DBookEnv):
             return obs
 
         sigma = self.obs_noise_cm / 100.0
-        # Position, FFP and target-vector components are metre-valued.  The
-        # velocity measurement is scaled separately to avoid unrealistically
-        # large velocity noise while keeping the noise visible to the policy.
         obs[:3] += self.rng.normal(0.0, sigma, size=3)
         obs[3:6] += self.rng.normal(0.0, sigma * 4.0, size=3)
         obs[6:9] += self.rng.normal(0.0, sigma, size=3)
@@ -106,4 +88,3 @@ class Experiment5Env(MPI3DBookEnv):
         info["disturbance_action_delay_steps"] = self.action_delay_steps
         info["disturbance_action_bias_std"] = self.action_bias_std
         return obs, reward, terminated, truncated, info
-

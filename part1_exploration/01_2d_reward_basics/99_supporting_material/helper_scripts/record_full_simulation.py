@@ -1,32 +1,7 @@
-"""
-record_full_simulation.py
-=========================
-Records the ENTIRE 100K-step trained policy as one MP4 video.
-
-What this does:
-  - Runs the trained PPO policy episode by episode until
-    the total step count reaches 100,000
-  - Renders every step offscreen using MuJoCo's renderer
-  - Writes frames to an MP4 file at 3x real speed
-  - Overlays step count, episode number, distance, and result on every frame
-
-No display / viewer window needed — works fully headless.
-
-Usage:
-    pip install opencv-python
-    python record_full_simulation.py
-
-Output:
-    full_simulation.mp4  (~35-45 MB, ~2-3 minutes at 3x speed)
-
-Estimated render time: 2-3 hours on a typical laptop
-"""
-
 import os
 import sys
 import time
 
-# ── Check opencv is installed ─────────────────────────────────────────
 try:
     import cv2
 except ImportError:
@@ -36,60 +11,41 @@ except ImportError:
 
 import numpy as np
 
-# ── Load the environment and model ────────────────────────────────────
-# This imports everything from the main script
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ppo_mpi_scanner import MPIScannerEnv
 import mujoco
 from stable_baselines3 import PPO
 
-# ══════════════════════════════════════════════════════════════════════
-# SETTINGS — adjust these if needed
-# ══════════════════════════════════════════════════════════════════════
-MODEL_PATH   = "ppo_mpi_scanner.zip"   # your trained dense reward model
-OUTPUT_PATH  = "full_simulation.mp4"   # output filename
-TOTAL_STEPS  = 100_000                 # match your training run exactly
-MAX_STEPS_EP = 500                     # episode step limit (same as training)
-FRAME_SKIP   = 2                       # same as training
-DRIVE_MAX    = 240.0                   # same as training
+MODEL_PATH   = "ppo_mpi_scanner.zip"
+OUTPUT_PATH  = "full_simulation.mp4"
+TOTAL_STEPS  = 100_000
+MAX_STEPS_EP = 500
+FRAME_SKIP   = 2
+DRIVE_MAX    = 240.0
 
-# Video settings
 VIDEO_WIDTH  = 640
 VIDEO_HEIGHT = 480
-SPEED_MULT   = 3                       # 3x real speed — keeps video ~2 min
-                                        # change to 1 for real-time (6-7 min)
-                                        # change to 6 for fast overview (1 min)
+SPEED_MULT   = 3
 VIDEO_FPS    = 30
 
-# Camera settings — top-down view of the arena
 CAM_DISTANCE  = 0.85
 CAM_AZIMUTH   = 180
 CAM_ELEVATION = -55
-CAM_LOOKAT    = [0.14, 0.14, 0.05]    # look toward the target corner
+CAM_LOOKAT    = [0.14, 0.14, 0.05]
 
-# ══════════════════════════════════════════════════════════════════════
-# HELPERS
-# ══════════════════════════════════════════════════════════════════════
-
-# At 3x speed: we write 1 frame to video for every SPEED_MULT steps
-# So at 3x: every 3rd step gets a frame → video fps stays at 30
 
 def add_overlay(frame, step_total, episode_num, ep_step,
                 dist, success, failed, successes, total_eps):
-    """Draw text overlays on the frame."""
     h, w = frame.shape[:2]
 
-    # Top-left: episode and step info
     cv2.putText(frame, f"Episode {episode_num}",
         (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255,255,255), 2)
     cv2.putText(frame, f"Step (this ep): {ep_step}  |  Total: {step_total:,}",
         (10, 54), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200,200,200), 1)
 
-    # Distance bar
     cv2.putText(frame, f"Dist to target: {dist:.4f} m  (goal < 0.02 m)",
         (10, 80), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (200,200,200), 1)
 
-    # Progress bar — total steps
     bar_x, bar_y, bar_w, bar_h = 10, 92, w-20, 10
     cv2.rectangle(frame, (bar_x, bar_y), (bar_x+bar_w, bar_y+bar_h), (60,60,60), -1)
     fill = int(bar_w * (step_total / TOTAL_STEPS))
@@ -99,12 +55,10 @@ def add_overlay(frame, step_total, episode_num, ep_step,
         (bar_x+bar_w//2 - 45, bar_y+bar_h+16),
         cv2.FONT_HERSHEY_SIMPLEX, 0.45, (180,180,180), 1)
 
-    # Top-right: success rate
     rate = successes / total_eps * 100 if total_eps > 0 else 0.0
     cv2.putText(frame, f"Success: {successes}/{total_eps} = {rate:.1f}%",
         (w-260, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (255,255,255), 2)
 
-    # Episode result (shown only when terminated/truncated)
     if success:
         label, col = "SUCCESS", (0, 255, 0)
     elif failed:
@@ -117,9 +71,6 @@ def add_overlay(frame, step_total, episode_num, ep_step,
     return frame
 
 
-# ══════════════════════════════════════════════════════════════════════
-# MAIN RECORDING LOOP
-# ══════════════════════════════════════════════════════════════════════
 def main():
     print("=" * 65)
     print("Full Simulation Recorder — 100K steps")
@@ -131,11 +82,9 @@ def main():
     print(f"  Est. render time:    ~2-3 hours on laptop")
     print("=" * 65)
 
-    # ── Load model ────────────────────────────────────────────────────
     print("Loading model...", flush=True)
     model = PPO.load(MODEL_PATH)
 
-    # ── Create headless environment ───────────────────────────────────
     env = MPIScannerEnv(
         render_mode="none",
         frame_skip=FRAME_SKIP,
@@ -143,7 +92,6 @@ def main():
         drive_current_max=DRIVE_MAX,
     )
 
-    # ── Set up MuJoCo offscreen renderer ─────────────────────────────
     renderer = mujoco.Renderer(env.model, height=VIDEO_HEIGHT, width=VIDEO_WIDTH)
     camera = mujoco.MjvCamera()
     mujoco.mjv_defaultCamera(camera)
@@ -160,7 +108,6 @@ def main():
         rgb = renderer.render()
         return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
 
-    # ── Set up video writer ───────────────────────────────────────────
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
     writer = cv2.VideoWriter(OUTPUT_PATH, fourcc, VIDEO_FPS,
                              (VIDEO_WIDTH, VIDEO_HEIGHT))
@@ -169,7 +116,6 @@ def main():
         env.close()
         return
 
-    # ── Recording loop ────────────────────────────────────────────────
     total_steps  = 0
     total_frames = 0
     total_eps    = 0
@@ -180,22 +126,18 @@ def main():
     print("Progress updates every 5,000 steps.\n", flush=True)
 
     while total_steps < TOTAL_STEPS:
-
-        # ── New episode ───────────────────────────────────────────────
         obs, _ = env.reset()
         total_eps += 1
         ep_step = 0
         ep_success = False
         ep_failed  = False
 
-        # Write spawn frame
         frame = grab_frame()
         frame = add_overlay(frame, total_steps, total_eps, 0,
                             0.0, False, False, successes, total_eps)
         writer.write(frame)
         total_frames += 1
 
-        # ── Episode loop ──────────────────────────────────────────────
         while True:
             action, _ = model.predict(obs, deterministic=True)
             obs, reward, terminated, truncated, info = env.step(action)
@@ -206,7 +148,6 @@ def main():
             success = info.get("success", False)
             oob     = info.get("out_of_bounds", False)
 
-            # Write frame every SPEED_MULT steps
             if total_steps % SPEED_MULT == 0:
                 done_now = terminated or truncated
                 frame = grab_frame()
@@ -217,7 +158,6 @@ def main():
                 writer.write(frame)
                 total_frames += 1
 
-            # Progress print every 5000 steps
             if total_steps % 5000 == 0:
                 elapsed = time.perf_counter() - t_start
                 eta_s = elapsed / total_steps * (TOTAL_STEPS - total_steps)
@@ -228,7 +168,6 @@ def main():
                       f"  ETA={eta_s/60:.0f}min",
                       flush=True)
 
-            # Episode end
             if terminated or truncated:
                 if success:
                     successes += 1
@@ -236,8 +175,7 @@ def main():
                 else:
                     ep_failed = True
 
-                # Freeze final frame for 1 second so result is visible
-                freeze_frames = VIDEO_FPS  # 1 second
+                freeze_frames = VIDEO_FPS
                 frame = grab_frame()
                 frame = add_overlay(frame, total_steps, total_eps,
                                     ep_step, dist, ep_success, ep_failed,
@@ -248,11 +186,9 @@ def main():
 
                 break
 
-            # Stop if we've hit total_steps limit mid-episode
             if total_steps >= TOTAL_STEPS:
                 break
 
-    # ── Finish ────────────────────────────────────────────────────────
     writer.release()
     renderer.close()
     env.close()

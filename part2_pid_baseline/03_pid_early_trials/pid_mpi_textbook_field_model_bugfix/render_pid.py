@@ -1,5 +1,4 @@
-"""Render a video of the classical PID controller in the fixed book environment."""
-import sys as _sys, pathlib as _pl  # env-path
+import sys as _sys, pathlib as _pl
 _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent / "environment"))
 import argparse
 import numpy as np

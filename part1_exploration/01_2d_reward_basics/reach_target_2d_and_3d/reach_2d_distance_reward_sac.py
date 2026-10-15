@@ -1,13 +1,3 @@
-"""
-reaching task b — Pure Distance-Minimization (With Early Goal Termination)
-===================================================================
-Objective: from RANDOM spawns, get the sphere AS CLOSE AS POSSIBLE to the
-target at (0.14, 0.14). 
-
-Optimized for >70% Success Rate within a 50K training budget by 
-terminating episodes early upon reaching the 5 cm goal.
-"""
-
 import argparse
 import os
 import time
@@ -28,7 +18,7 @@ N_TURNS_DRV = 200
 I_SEL_X = 300.0
 I_SEL_Y = 300.0
 I_SEL_Z = 300.0
-PARTICLE_RADIUS = 0.02      # Physical size of the sphere
+PARTICLE_RADIUS = 0.02
 CHI = 5.0
 ETA = 0.001
 A_MAX = 50.0
@@ -46,9 +36,8 @@ MAZE_LIMIT = 0.17
 
 SPAWN_LIMIT = 0.13
 MIN_SPAWN_DIST = 0.05
-DEFAULT_MAX_STEPS = 300     # Maximum cap per episode if the goal is not reached
+DEFAULT_MAX_STEPS = 300
 
-# Reward coefficients
 W_PROGRESS = 1.0
 W_DWELL = 0.15              
 W_ACT = 0.001
@@ -57,9 +46,6 @@ W_VEL = 0.001
 VEL_GATE_DIST = 0.03        
 
 
-# ---------------------------------------------------------------------------
-# Physics helpers
-# ---------------------------------------------------------------------------
 def circular_coil_B(point, center, axis, radius, current, n_segments=N_SEGMENTS):
     point = np.asarray(point, dtype=float)
     center = np.asarray(center, dtype=float)
@@ -181,9 +167,6 @@ def rx_sensitivity_B(point, rx_center, rx_axis=RX_AXIS):
     return circular_coil_B(point, rx_center, rx_axis, RX_RADIUS, I_eff)
 
 
-# ---------------------------------------------------------------------------
-# Environment
-# ---------------------------------------------------------------------------
 class MPIScannerEnvDist(gym.Env):
     metadata = {"render_modes": ["human", "none"], "render_fps": 60}
 
@@ -408,7 +391,6 @@ class MPIScannerEnvDist(gym.Env):
         ball_xy, ball_v = self._get_ball_state()
         dist = float(np.linalg.norm(self._target_xy - ball_xy))
 
-        # Distance-minimization reward with optimized dwell penalty
         progress = float(self._prev_dist - dist)
         self._prev_dist = dist
         act_pen = float(np.sum(a3 * a3))
@@ -423,12 +405,11 @@ class MPIScannerEnvDist(gym.Env):
         if dist < VEL_GATE_DIST:
             reward -= W_VEL * vel_pen
 
-        # --- Early Termination on Goal Reach (dist < 5cm) ---
         terminated = False
         if dist < 0.05:
             terminated = True
-            reward += 1.0  # Terminal reach bonus to guide value convergence
-            
+            reward += 1.0
+
         truncated = self.steps >= self.max_steps
 
         info = {
@@ -470,9 +451,6 @@ def make_env(frameskip, maxsteps, drive_max, mode, spawn_max=SPAWN_LIMIT, render
     return _thunk
 
 
-# ---------------------------------------------------------------------------
-# Training
-# ---------------------------------------------------------------------------
 def build_model(algo, env, seed, log_dir, total_timesteps):
     if algo == "sac":
         from stable_baselines3 import SAC
@@ -484,7 +462,7 @@ def build_model(algo, env, seed, log_dir, total_timesteps):
             policy_kwargs=dict(net_arch=[256, 256]),
             tensorboard_log=log_dir, device="auto",
         )
-    else:  # PPO baseline
+    else:
         from stable_baselines3 import PPO
 
         def lin_sched(initial):
@@ -521,8 +499,7 @@ def train(algo, mode, total_timesteps, frameskip, maxsteps, drive_max, seed,
         def _on_step(self):
             infos = self.locals.get("infos", [])
             dones = self.locals.get("dones", None)
-            
-            # Curriculum scales based on total timesteps (ends at 50% of budget)
+
             if curriculum:
                 frac = min(1.0, self.num_timesteps / (0.5 * total_timesteps))
                 sm = 0.03 + frac * (SPAWN_LIMIT - 0.03)
@@ -536,8 +513,7 @@ def train(algo, mode, total_timesteps, frameskip, maxsteps, drive_max, seed,
                 sps = 5000.0 / max(1e-9, now - self.last_time)
                 self.last_time, self.last_print = now, self.num_timesteps
                 dm = float(np.mean(self.dists[-50:])) if self.dists else float("nan")
-                
-                # Success rate tracking (final_dist < 0.05 m / 5 cm)
+
                 success_rate = float(np.mean([1.0 if d < 0.05 else 0.0 for d in self.dists[-50:]])) if self.dists else 0.0
                 sm = self.training_env.get_attr("spawn_max")[0] if curriculum else SPAWN_LIMIT
                 print(f"[{algo}/{mode}] steps={self.num_timesteps} sps={sps:.1f} "
@@ -564,9 +540,6 @@ def train(algo, mode, total_timesteps, frameskip, maxsteps, drive_max, seed,
           f"| final_success_rate(50) = {final_success:.1%}")
 
 
-# ---------------------------------------------------------------------------
-# Evaluation / play / record
-# ---------------------------------------------------------------------------
 def _load(algo, model_path):
     if algo == "sac":
         from stable_baselines3 import SAC
@@ -603,9 +576,9 @@ def evaluate(algo, model_path, episodes, frameskip, maxsteps, drive_max, mode, s
             done_eps += 1
     venv.close()
     d = np.array(dists)
-    
+
     success_rate_5cm = np.mean(d < 0.05)
-    
+
     print(f"\n===== evaluation over {episodes} random-spawn episodes =====")
     print(f"mean_final_dist   = {d.mean():.4f} m")
     print(f"median_final_dist = {np.median(d):.4f} m")

@@ -1,5 +1,4 @@
-
-import sys as _sys, pathlib as _pl  # env-path
+import sys as _sys, pathlib as _pl
 _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent / "environment"))
 import argparse, numpy as np
 from collections import deque
@@ -7,28 +6,24 @@ from mpi3d_env import (MPIScanner3DEnv, make_env, TARGET,
                        MAX_STEPS_EVAL, TARGET_THRESH)
 
 
-# --------------------------------------------------------------- TB callback
 from stable_baselines3.common.callbacks import BaseCallback
 
 class TBReportCallback(BaseCallback):
-    """Logs MPI-specific metrics to TensorBoard and prints a periodic summary."""
     def __init__(self, print_every=5000, verbose=0):
         super().__init__(verbose)
         self.print_every = print_every
-        self.succ = deque(maxlen=50)   # 1/0 success per finished episode
-        self.oob  = deque(maxlen=50)   # 1/0 oob per finished episode
+        self.succ = deque(maxlen=50)
+        self.oob  = deque(maxlen=50)
         self.finaldist = deque(maxlen=50)
         self.urx = deque(maxlen=2000)
         self._next_print = print_every
 
     def _on_step(self) -> bool:
-        # collect per-env infos
         infos = self.locals.get("infos", [])
         dones = self.locals.get("dones", [])
         obs   = self.locals.get("new_obs", None)
         for i, info in enumerate(infos):
             if "dist" in info:
-                # u_rx is obs index 12 (pos3 vel3 ffp3 to_t3 u_rx1 ffpcmd3)
                 if obs is not None:
                     try: self.urx.append(abs(float(obs[i][12])))
                     except Exception: pass
@@ -37,7 +32,6 @@ class TBReportCallback(BaseCallback):
                 self.oob.append(1 if info.get("oob") else 0)
                 self.finaldist.append(info.get("dist", np.nan))
 
-        # log to TensorBoard every step (cheap scalars)
         if len(self.succ):
             self.logger.record("custom/success_rate_50", float(np.mean(self.succ)))
             self.logger.record("custom/oob_rate_50", float(np.mean(self.oob)))
@@ -46,7 +40,6 @@ class TBReportCallback(BaseCallback):
         if len(self.urx):
             self.logger.record("custom/u_rx", float(np.mean(self.urx)))
 
-        # periodic stdout summary
         if self.num_timesteps >= self._next_print:
             self._next_print += self.print_every
             sr = 100*np.mean(self.succ) if self.succ else 0.0
@@ -56,7 +49,6 @@ class TBReportCallback(BaseCallback):
         return True
 
 
-# --------------------------------------------------------------- evaluation
 def evaluate(model, episodes=150, seed=1000, success_thresh=TARGET_THRESH):
     env=MPIScanner3DEnv(max_steps=MAX_STEPS_EVAL, success_thresh=success_thresh, seed=seed)
     succ=oob=0; dists=[]

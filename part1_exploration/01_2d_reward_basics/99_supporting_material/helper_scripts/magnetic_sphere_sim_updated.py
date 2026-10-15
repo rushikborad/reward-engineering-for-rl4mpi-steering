@@ -4,22 +4,10 @@ import numpy as np
 import time
 import math
 
-# Vacuum permeability
 MU_0 = 4 * math.pi * 1e-7
 
 
-# ---------- Biot–Savart for a circular current loop ----------
-
 def biot_savart_loop(point, center, radius, current, n_segments=200):
-    """
-    Magnetic field B at 'point' due to a circular current loop.
-
-    Loop lies in XY-plane (normal +Z), centered at 'center' = [cx, cy, cz].
-    radius in meters, current in Amperes.
-
-    Discrete Biot–Savart:
-        dB = mu0 * I / (4*pi) * (dl x r_vec) / |r_vec|^3
-    """
     point = np.array(point, dtype=float)
     center = np.array(center, dtype=float)
 
@@ -53,7 +41,6 @@ def biot_savart_loop(point, center, radius, current, n_segments=200):
 
 
 def compute_total_B(point, coils):
-    """Sum B-field from all coils at a given point."""
     B_total = np.zeros(3, dtype=float)
     for coil in coils:
         B_total += biot_savart_loop(
@@ -67,12 +54,6 @@ def compute_total_B(point, coils):
 
 
 def compute_force_from_grad_B2(pos, coils, k_grad=3e6, h=0.01):
-    """
-    Force on a small paramagnetic sphere:
-        F ≈ k_grad * ∇|B|^2
-
-    k_grad is scaled so motion is clearly visible.
-    """
     pos = np.array(pos, dtype=float)
     grad = np.zeros(3, dtype=float)
 
@@ -92,22 +73,18 @@ def compute_force_from_grad_B2(pos, coils, k_grad=3e6, h=0.01):
     return F
 
 
-# ---------- Main PyBullet simulation ----------
-
 def main():
     p.connect(p.GUI)
     p.setAdditionalSearchPath(pybullet_data.getDataPath())
 
     p.resetSimulation()
-    p.setGravity(0, 0, 0)          # no gravity -> ball moves in a horizontal plane
+    p.setGravity(0, 0, 0)
     dt = 1.0 / 240.0
     p.setTimeStep(dt)
 
-    # Plane just for visual background
     plane_id = p.loadURDF("plane.urdf")
 
-    # ---------- ONE LEFT WALL ----------
-    wall_half_extents = [0.01, 0.7, 0.4]  # thin in x, wide in y, some height in z
+    wall_half_extents = [0.01, 0.7, 0.4]
     col_wall = p.createCollisionShape(p.GEOM_BOX, halfExtents=wall_half_extents)
     vis_wall = p.createVisualShape(
         p.GEOM_BOX,
@@ -122,23 +99,21 @@ def main():
         baseVisualShapeIndex=vis_wall,
         basePosition=[x_wall, 0.0, wall_half_extents[2]]
     )
-    # Moderate bounce, some friction so it feels “natural”
     p.changeDynamics(left_wall_id, -1,
                      restitution=0.5,
                      lateralFriction=0.1)
 
-    # ---------- SPHERE ----------
-    sphere_radius = 0.05   # 5 cm
+    sphere_radius = 0.05
     mass = 0.1
 
     col_sphere = p.createCollisionShape(p.GEOM_SPHERE, radius=sphere_radius)
     vis_sphere = p.createVisualShape(
         p.GEOM_SPHERE,
         radius=sphere_radius,
-        rgbaColor=[1, 0, 0, 1]  # red
+        rgbaColor=[1, 0, 0, 1]
     )
 
-    z_plane = 0.2  # fixed height for “2D” motion
+    z_plane = 0.2
     start_pos = [0.35, 0.0, z_plane]
     sphere_id = p.createMultiBody(
         baseMass=mass,
@@ -147,7 +122,6 @@ def main():
         basePosition=start_pos
     )
 
-    # Some damping + friction so energy slowly decays
     p.changeDynamics(
         sphere_id,
         -1,
@@ -159,31 +133,26 @@ def main():
         rollingFriction=0.0
     )
 
-    # Initial “throw” roughly toward the wall
     initial_velocity = [-1.0, 0.2, 0.0]
     p.resetBaseVelocity(sphere_id, linearVelocity=initial_velocity)
 
-    # ---------- COILS ----------
-    # X-axis pairs (as before)
-    coil_spacing_x = 0.4          # distance from center to each coil in x
-    R_pair_x = 0.10               # radius of x coils
-    I_grad_x = 10.0               # gradient (selection) current along x
-    I_drive_amp = 6.0             # amplitude of drive (uniform) current along x
-    drive_freq = 0.25             # Hz, how fast FFL moves
+    coil_spacing_x = 0.4
+    R_pair_x = 0.10
+    I_grad_x = 10.0
+    I_drive_amp = 6.0
+    drive_freq = 0.25
 
-    # NEW: Y-axis gradient pair (orthogonal)
     coil_spacing_y = 0.3
     R_pair_y = 0.10
-    I_grad_y = 10.0               # gradient current along y
+    I_grad_y = 10.0
 
     coils = [
-        # --- X gradient pair (anti-Helmholtz) ---
         {
             "name": "grad_x_left",
             "center": [-coil_spacing_x, 0.0, z_plane],
             "radius": R_pair_x,
             "current": +I_grad_x,
-            "color": [0, 0, 1, 1],  # blue
+            "color": [0, 0, 1, 1],
             "n_segments": 200
         },
         {
@@ -195,31 +164,29 @@ def main():
             "n_segments": 200
         },
 
-        # --- X drive pair (Helmholtz, dynamic) ---
         {
             "name": "drive_x_left",
             "center": [-coil_spacing_x, 0.0, z_plane],
             "radius": R_pair_x,
-            "current": 0.0,          # will be updated each step
-            "color": [0, 1, 0, 1],   # green
+            "current": 0.0,
+            "color": [0, 1, 0, 1],
             "n_segments": 200
         },
         {
             "name": "drive_x_right",
             "center": [coil_spacing_x, 0.0, z_plane],
             "radius": R_pair_x,
-            "current": 0.0,          # will be updated each step
+            "current": 0.0,
             "color": [0, 1, 0, 1],
             "n_segments": 200
         },
 
-        # --- Y gradient pair (anti-Helmholtz, orthogonal) ---
         {
             "name": "grad_y_bottom",
             "center": [0.0, -coil_spacing_y, z_plane],
             "radius": R_pair_y,
             "current": +I_grad_y,
-            "color": [1, 0, 1, 1],   # magenta
+            "color": [1, 0, 1, 1],
             "n_segments": 200
         },
         {
@@ -232,7 +199,6 @@ def main():
         },
     ]
 
-    # Draw all coils as debug circles
     for coil in coils:
         center = np.array(coil["center"], dtype=float)
         R = coil["radius"]
@@ -264,34 +230,27 @@ def main():
 
     step = 0
 
-    # ---------- Simulation loop ----------
     try:
         while True:
             t = step * dt
 
-            # --- 1. Dynamic drive current on X-drive pair ---
             I_drive = I_drive_amp * math.sin(2 * math.pi * drive_freq * t)
 
             for coil in coils:
                 if coil["name"] in ["drive_x_left", "drive_x_right"]:
                     coil["current"] = I_drive
 
-            # --- 2. Field-free line & point visualisation ---
-            # Approximate x-position of FFL_x from drive current
             x_ffl = 0.3 * (I_drive / I_drive_amp) if I_drive_amp > 1e-9 else 0.0
             y_min, y_max = -0.6, 0.6
 
-            # Moving FFL_x (yellow vertical line)
             p.addUserDebugLine(
                 [x_ffl, y_min, z_plane],
                 [x_ffl, y_max, z_plane],
-                [1, 1, 0],      # yellow
+                [1, 1, 0],
                 lineWidth=2.0,
-                lifeTime=dt     # redraw each frame
+                lifeTime=dt
             )
 
-            # Static FFL_y is along y=0 (due to symmetric Y-gradient pair).
-            # Intersection of these two lines -> approximate field-free point (FFP)
             x_ffp = x_ffl
             y_ffp = 0.0
             p.addUserDebugLine(
@@ -302,16 +261,14 @@ def main():
                 lifeTime=dt
             )
 
-            # --- 3. Magnetic force on the sphere ---
             pos, orn = p.getBasePositionAndOrientation(sphere_id)
 
             F = compute_force_from_grad_B2(
                 pos,
                 coils,
-                k_grad=3e6,   # adjust to tune magnet strength
+                k_grad=3e6,
                 h=0.01
             )
-            # Keep motion in horizontal plane: ignore z-force
             F[2] = 0.0
 
             if step % 240 == 0:
@@ -325,7 +282,6 @@ def main():
                 flags=p.WORLD_FRAME
             )
 
-            # --- 4. Keep speed reasonable so sim stays stable ---
             lin_vel, ang_vel = p.getBaseVelocity(sphere_id)
             lin_vel = np.array(lin_vel)
             speed = np.linalg.norm(lin_vel)

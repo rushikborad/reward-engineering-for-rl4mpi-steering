@@ -1,16 +1,6 @@
-"""Experiment 11 (RQ2): weight sweeps and a setting where smoothness binds.
-
-Same cases, measures and PPO settings as Experiment 10. New options:
-  --obs-noise-mm X : Gaussian sensor noise on the measured position, in training and in the test, so that jerky actions actually occur
-  --suffix, --control-weight, --smooth-weight : run different penalty weights side by side
-Example:
-    py train_experiment11.py --cases smooth --smooth-weight 0.1 --suffix _w0.1 --obs-noise-mm 3
-"""
-
 from __future__ import annotations
 import sys as _sys
 from pathlib import Path as _Path
-# make the shared modules in <repo>/environment importable (added for the repository layout)
 _ENV = _Path(__file__).resolve().parent / "environment"
 _sys.path.insert(0, str(_ENV))
 
@@ -47,8 +37,6 @@ import gymnasium as gym
 
 
 class NoisyPosition(gym.ObservationWrapper):
-    """Adds Gaussian sensor noise to the measured position (and the target vector / distance derived from it)."""
-
     def __init__(self, env, sigma_m: float, seed: int = 0):
         super().__init__(env)
         self.sigma = float(sigma_m)
@@ -88,7 +76,6 @@ def make_env(args: argparse.Namespace, case: str, seed: int):
 
 
 def evaluate_model(model, args: argparse.Namespace, case: str, seed: int):
-    """Evaluate with identical deterministic start seeds and log constraints."""
     env = make_env(args, case, seed)
     rows: list[dict] = []
     success_threshold = args.success_cm / 100.0
@@ -429,4 +416,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

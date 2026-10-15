@@ -1,24 +1,4 @@
-"""
-pid_book.py — classical PID baseline in the book-calibrated near-FFP environment.
-
-The book env's action is the COMMANDED field-free-point position (normalised to the
-reachable range about the field centre):
-    action = (ffp_command - FIELD_CENTER) / REACH_MAX,   action in [-1,1]^3
-A PID here computes a desired FFP from the position error and maps it to that action:
-    e   = target - pos
-    u   = Kp*e + Ki*integral(e) + Kd*d(e)/dt          (PID output = FFP offset)
-    ffp_command = target + u          (command the FFP at/slightly past the target)
-    action = clip((ffp_command - FIELD_CENTER)/REACH_MAX, -1, 1)
-
-This is the fair PID analogue for the book env (its action is a commanded FFP, not
-raw currents — see the full-physics env for a current-based PID).
-
-Usage:
-  py pid_book.py --episodes 100                 # evaluate PID over random episodes
-  py pid_book.py --episodes 50 --kp 1.4 --kd 0.8
-  py pid_book.py --grid --episodes 30           # grid-search gains
-"""
-import sys as _sys, pathlib as _pl  # env-path
+import sys as _sys, pathlib as _pl
 _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent / "environment"))
 import argparse
 import numpy as np

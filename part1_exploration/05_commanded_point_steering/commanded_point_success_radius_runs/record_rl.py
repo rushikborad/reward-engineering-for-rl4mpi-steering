@@ -1,18 +1,9 @@
-"""
-Record the trained RL agent steering the sphere to the target using ONLY the
-learned policy (no waypoints, no spline). Renders several episodes to one MP4,
-with a burned-in label showing the spawn distance and result.
-
-Usage:
-  py record_rl.py --model rl_mpi_ppo --algo ppo --episodes 6 --out rl_agent.mp4
-"""
 import argparse
 import numpy as np
 import mujoco
 import imageio.v2 as imageio
 from train_rl import MPIScanner3DEnv, TARGET, MAX_STEPS_EVAL
 
-# tiny bitmap font (subset) for labels
 FONT = {
  '0':["01110","10001","10011","10101","11001","10001","01110"],
  '1':["00100","01100","00100","00100","00100","00100","01110"],
@@ -82,7 +73,7 @@ def main():
     hits = 0
     for ep in range(args.episodes):
         obs,_ = env.reset()
-        d0 = float(obs[-1]) * 100  # spawn dist cm
+        d0 = float(obs[-1]) * 100
         frames = []; done=False; info={"success":False}; k=0
         while not done:
             act,_ = model.predict(obs, deterministic=True)

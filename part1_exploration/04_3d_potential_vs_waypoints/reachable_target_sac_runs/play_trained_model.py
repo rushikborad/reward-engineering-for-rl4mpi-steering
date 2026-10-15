@@ -1,30 +1,11 @@
-"""
-Play / record a TRAINED model in the FULL-PHYSICS MPI environment (fullphys.py).
-
-Loads a saved SAC/PPO model, runs it, prints per-episode success, and saves an
-MP4 showing the microrobot (yellow) steered to the target (green).
-
-The env file must be importable as `fullphys` (copy your full-physics file to
-fullphys.py, or change ENV_MODULE below), and easy_3d.xml must be in the folder.
-
---------------------------------------------------------------------- USAGE
-  # record 5 episodes of the PBRS model:
-  py play_fullphys.py --algo sac --model sac_pbrs.zip --episodes 5 --out play_pbrs.mp4
-
-  # record the precision model, keeping only SUCCESSFUL episodes:
-  py play_fullphys.py --algo sac --model sac_prec.zip --episodes 8 --only-success --out play_prec.mp4
-
-  # just evaluate (no video), faster:
-  py play_fullphys.py --algo sac --model sac_pbrs.zip --episodes 50 --no-video
-"""
 import argparse
 import numpy as np
 import mujoco
-import sys as _sys, pathlib as _pl  # env-path
-_sys.path.insert(0, str(_pl.Path(__file__).resolve().parent / "environment"))  # env-path
+import sys as _sys, pathlib as _pl
+_sys.path.insert(0, str(_pl.Path(__file__).resolve().parent / "environment"))
 import fullphys as FP
 
-ENV_MODULE = FP   # change if your env file has a different name
+ENV_MODULE = FP
 
 
 def load_model(algo, path):
@@ -43,12 +24,8 @@ def make_camera():
 
 
 def run(args):
-    # Force a spawn-distance band [spawn_min, spawn_max] around the target.
-    # We set the env module's MIN_SPAWN_DIST and keep spawn_max below SPAWN_LIMIT
-    # so the env samples on a spherical shell in that band (see _sample_spawn).
     if args.spawn_min is not None:
         ENV_MODULE.MIN_SPAWN_DIST = float(args.spawn_min)
-        # spawn_max must stay just under SPAWN_LIMIT to trigger the shell branch
         if args.spawn_max >= ENV_MODULE.SPAWN_LIMIT - 1e-9:
             args.spawn_max = ENV_MODULE.SPAWN_LIMIT - 1e-3
         print(f"[spawn band] {args.spawn_min*100:.0f}–{args.spawn_max*100:.0f} cm from target")
@@ -60,7 +37,7 @@ def run(args):
     renderer = None
     frames = []
     if not args.no_video:
-        import imageio.v2 as imageio  # noqa
+        import imageio.v2 as imageio
         renderer = mujoco.Renderer(env.model, args.height, args.width)
         cam = make_camera()
 
@@ -87,7 +64,6 @@ def run(args):
         print(f"ep{ep+1}: closest={md*100:.2f} cm  {'SUCCESS' if ok else 'miss'}")
 
         if renderer is not None:
-            # hold on the final frame a moment (longer if success)
             if ep_frames:
                 hold = 25 if ok else 8
                 for _ in range(hold):
@@ -134,7 +110,6 @@ def main():
     try:
         run(args)
     except Exception as e:
-        # ignore harmless GL teardown noise if the file was already written
         import os
         if (not args.no_video) and os.path.exists(args.out):
             print("done (render teardown ignored)")

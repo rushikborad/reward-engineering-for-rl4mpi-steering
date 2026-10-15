@@ -1,12 +1,5 @@
-"""Merge several experiment9_results_* folders (e.g. one per terminal) into experiment9_results_merged/.
-
-    py merge_experiment9.py
-
-Copies every episode / learning-curve CSV and writes one experiment9_summary.csv, ready to upload.
-"""
 import sys as _sys
 from pathlib import Path as _Path
-# make the shared modules in <repo>/environment importable (added for the repository layout)
 _ENV = _Path(__file__).resolve().parent / "environment"
 _sys.path.insert(0, str(_ENV))
 import csv, glob, shutil

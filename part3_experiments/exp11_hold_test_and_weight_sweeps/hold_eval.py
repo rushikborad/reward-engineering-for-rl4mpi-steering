@@ -1,17 +1,5 @@
-"""Hold-period test of ALREADY TRAINED models (no training): how accurately and how smoothly does each reward hold the target?
-
-The normal evaluation stops the episode the moment the robot first comes within 2 cm, so every reward looks the same (about 19.7 mm).
-Here the episode keeps running for --hold-steps more steps after the first arrival, and we measure the steady behaviour.
-
-    py hold_eval.py --models-root "<folder-with-trained-models>"
-
-It searches the folder (and sub-folders) for final models named  ppo_<reward>_seed<n>.zip  or  sac_<reward>_seed<n>.zip
-(<reward> = sparse, dense, pbrs, waypoint, shell, well, rings), decides 2D or 3D from the model's action size, and writes
-experiment11_hold_results/hold_summary.csv (one row per model).
-"""
 import sys as _sys
 from pathlib import Path as _Path
-# make the shared modules in <repo>/environment importable (added for the repository layout)
 _ENV = _Path(__file__).resolve().parent / "environment"
 _sys.path.insert(0, str(_ENV))
 import argparse, csv, math, os, re, sys, warnings
@@ -55,7 +43,7 @@ def run_model(algo, path, args):
         reached, oob, prev, hold_d, hold_da = False, False, None, [], []
         for t in range(args.max_steps + args.hold_steps):
             act, _ = model.predict(obs, deterministic=True)
-            obs, _r, _te, _tr, info = env.step(act)      # termination on success is deliberately ignored
+            obs, _r, _te, _tr, info = env.step(act)
             d = float(info["dist"])
             if not reached and d < thr:
                 reached = True
@@ -111,7 +99,7 @@ def main():
     for algo, reward, seed, path in models:
         try:
             r = run_model(algo, path, args)
-        except Exception as e:                                   # keep going if one file is unusable
+        except Exception as e:
             print(f"SKIPPED {path}: {e}", flush=True); continue
         key = (r["dim"], algo, reward, seed)
         if key in seen:

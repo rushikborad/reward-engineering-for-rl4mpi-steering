@@ -1,41 +1,3 @@
-"""
-reaching task d — TRUE 3D Success-Rate task (SAC)
-=========================================
-Objective (per user request):
-  * RANDOM 3D spawns anywhere in the workspace VOLUME.
-  * The yellow sphere moves in X, Y, AND Z (real 3D motion).
-  * Green target at (0.10, 0.10, 0.10).
-  * SUCCESS = within 1 cm (0.01 m) of the target in 3D -> episode ends.
-  * Metric = SUCCESS RATE.
-  * 1000-step safety timeout ("no step limit" in practice).
-  * Budget kept small (50-100K); accept whatever success rate results.
-
-REQUIRES easy_3d.xml (the 3D scene: sphere has an added z slide joint,
-gravity is OFF so the microrobot is neutrally buoyant, target at (0.1,0.1,0.1)).
-
-Honest expectation: true 3D control + a tight 1 cm threshold is MUCH harder
-than the 2D/5cm task (which reached ~64%). In 50-100K steps expect roughly
-30-55%, not 90%. To push higher you would loosen the threshold or add steps.
-
-Design:
-  1. SAC (off-policy) — the only realistic choice for a high rate in a small
-     budget. --algo ppo available as a baseline.
-  2. 3D action = (drv_x, drv_y, drv_z) currents; z-force is NO LONGER zeroed.
-  3. Reward: progress shaping + dense proximity + small penalties + 50 on
-     success (VecNormalize handles scaling).
-  4. 16-dim observation: ball xyz, vel xyz, ffp xy, rel xyz, dist, u_rx, I xyz.
-  5. Optional 3D spawn curriculum (--curriculum): grows 0.03 -> 0.13 m.
-
-Usage
------
-  # smoke-test the XML first:
-  python -c "import mujoco; mujoco.MjModel.from_xml_path('easy_3d.xml'); print('XML OK')"
-  python reach_3d_sac.py --train --curriculum          # SAC, 50K (default)
-  python reach_3d_sac.py --evaluate --episodes 100
-  python reach_3d_sac.py --play --episodes 10
-  python reach_3d_sac.py --record --episodes 10
-"""
-
 import argparse
 import os
 import time
@@ -46,11 +8,11 @@ import gymnasium as gym
 from gymnasium import spaces
 
 MU0 = 4e-7 * np.pi
-XML_PATH = str(__import__("pathlib").Path(__file__).resolve().parent / "environment" / "easy_3d.xml")    # 3D scene: sphere has x/y/z joints, gravity off, target at (0.1,0.1,0.1)
+XML_PATH = str(__import__("pathlib").Path(__file__).resolve().parent / "environment" / "easy_3d.xml")
 
 Z_REF = 0.03
 COIL_RADIUS = 0.08
-N_SEGMENTS = 6       # reduced from 10 for faster coil-field sums
+N_SEGMENTS = 6
 N_TURNS_SEL = 600
 N_TURNS_DRV = 200
 I_SEL_X = 300.0
@@ -61,7 +23,7 @@ CHI = 5.0
 ETA = 0.001
 A_MAX = 50.0
 DT = 0.002
-ITERATIONS = 60      # reduced from 200 for ~1.4x speed (fine for sphere-in-box)
+ITERATIONS = 60
 FFP_XY_CLIP = 0.30
 FFP_SMOOTH_ALPHA = 0.85
 FFP_JAC_EPS = 2e-3
@@ -72,30 +34,25 @@ M_SAT = 1.0e-6
 M_K = 25.0
 MAZE_LIMIT = 0.17
 
-SPAWN_LIMIT = 0.13          # x,y spawn half-range
-SPAWN_Z_MIN = 0.04          # z spawn range (stay inside the workspace volume)
+SPAWN_LIMIT = 0.13
+SPAWN_Z_MIN = 0.04
 SPAWN_Z_MAX = 0.16
 MIN_SPAWN_DIST = 0.05
-DEFAULT_MAX_STEPS = 1000    # large timeout ("no step limit"): episodes end on success
+DEFAULT_MAX_STEPS = 1000
 
-# --- 3D success-based task settings ---
-SUCCESS_THRESH = 0.03       # 3 cm in 3D = "reached the goal" (reportable success)
-PRECISION_THRESH = 0.01     # 1 cm tracked as a secondary "precision" metric
-TARGET_OVERRIDE = (0.10, 0.10, 0.10)   # 3D target; None -> read from easy_3d.xml
+SUCCESS_THRESH = 0.03
+PRECISION_THRESH = 0.01
+TARGET_OVERRIDE = (0.10, 0.10, 0.10)
 
-# Reward coefficients (REVERTED to the clean structure that gave 64% in 2D)
 W_PROGRESS = 1.0
 W_DWELL = 0.10
 W_ACT = 0.001
 W_SMOOTH = 0.0005
 W_VEL = 0.001
 VEL_GATE_DIST = 0.03
-TERMINAL_BONUS = 50.0     # single sparse bonus on reaching 3 cm (no well, no shells)
+TERMINAL_BONUS = 50.0
 
 
-# ---------------------------------------------------------------------------
-# Physics helpers (identical to previous scripts)
-# ---------------------------------------------------------------------------
 def circular_coil_B(point, center, axis, radius, current, n_segments=N_SEGMENTS):
     point = np.asarray(point, dtype=float)
     center = np.asarray(center, dtype=float)
@@ -191,10 +148,8 @@ def compute_magnetic_force(ball_pos, ball_vel, mass, data, site_ids, coil_axes, 
     Kphys = (CHI * V) / MU0
     gB2 = grad_B2_3d(ball_pos, data, site_ids, coil_axes, currents, eps=2e-3)
     F_mag = 0.5 * Kphys * gB2
-    # 3D: DO NOT zero the z-component — the ball is free to move in z.
     stokes_c = 6.0 * np.pi * ETA * PARTICLE_RADIUS
     F_drag = -stokes_c * ball_vel
-    # 3D: keep full 3D drag (no F_drag[2] = 0)
     F = F_mag + F_drag
     F_max = mass * A_MAX
     n = float(np.linalg.norm(F))
@@ -217,22 +172,18 @@ def rx_sensitivity_B(point, rx_center, rx_axis=RX_AXIS):
     return circular_coil_B(point, rx_center, rx_axis, RX_RADIUS, I_eff)
 
 
-# ---------------------------------------------------------------------------
-# Environment: distance-minimization (no success threshold)
-# ---------------------------------------------------------------------------
 class MPIScannerEnvDist(gym.Env):
     metadata = {"render_modes": ["human", "none"], "render_fps": 60}
 
     def __init__(self, render_mode="none", frame_skip=2, max_steps=DEFAULT_MAX_STEPS,
                  drive_current_max=240.0, mode="xy", spawn_max=SPAWN_LIMIT):
         super().__init__()
-        # mode kept only for CLI/back-compat; the 3D env always uses 3 actions
         self.mode = "xyz"
         self.render_mode = render_mode
         self.frame_skip = int(frame_skip)
         self.max_steps = int(max_steps)
         self.drive_current_max = float(drive_current_max)
-        self.spawn_max = float(spawn_max)   # curriculum can shrink/grow this
+        self.spawn_max = float(spawn_max)
 
         self.model = mujoco.MjModel.from_xml_path(XML_PATH)
         self.data = mujoco.MjData(self.model)
@@ -270,9 +221,7 @@ class MPIScannerEnvDist(gym.Env):
         ax = {"x": np.array([1.0, 0.0, 0.0]), "y": np.array([0.0, 1.0, 0.0]), "z": np.array([0.0, 0.0, 1.0])}
         self.coil_axes = {n: ax[n.split("_")[1]] for n in names_sel + names_drv}
 
-        # 3D task: always 3 drive-current actions (x, y, z)
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(3,), dtype=np.float32)
-        # ball(3) vel(3) ffp(2) rel(3) dist(1) u_rx(1) currents(3) -> 16
         self.observation_space = spaces.Box(low=-np.inf, high=np.inf, shape=(16,), dtype=np.float32)
 
         self.viewer = None
@@ -291,7 +240,6 @@ class MPIScannerEnvDist(gym.Env):
 
         mujoco.mj_forward(self.model, self.data)
 
-    # curriculum hook (called through VecEnv.env_method)
     def set_spawn_max(self, value):
         self.spawn_max = float(np.clip(value, 0.02, SPAWN_LIMIT))
 
@@ -338,15 +286,12 @@ class MPIScannerEnvDist(gym.Env):
         mujoco.mj_forward(self.model, self.data)
 
     def _sample_spawn(self, target_xyz):
-        """Random 3D spawn: uniform in the workspace volume, but within
-        spawn_max of the TARGET while the curriculum is active."""
         for _ in range(300):
             if self.spawn_max >= SPAWN_LIMIT - 1e-9:
                 x = float(self.np_random.uniform(-SPAWN_LIMIT, SPAWN_LIMIT))
                 y = float(self.np_random.uniform(-SPAWN_LIMIT, SPAWN_LIMIT))
                 z = float(self.np_random.uniform(SPAWN_Z_MIN, SPAWN_Z_MAX))
             else:
-                # random point on a sphere of radius in [min, spawn_max] around target
                 v = self.np_random.normal(size=3)
                 v /= (np.linalg.norm(v) + 1e-9)
                 rad = float(self.np_random.uniform(MIN_SPAWN_DIST * 0.6, self.spawn_max))
@@ -444,7 +389,7 @@ class MPIScannerEnvDist(gym.Env):
             self.data.qfrc_applied[:] = 0.0
             self.data.qfrc_applied[self.dof_sx] = float(F[0])
             self.data.qfrc_applied[self.dof_sy] = float(F[1])
-            self.data.qfrc_applied[self.dof_sz] = float(F[2])   # 3D: apply z-force
+            self.data.qfrc_applied[self.dof_sz] = float(F[2])
             mujoco.mj_step(self.model, self.data)
 
         self.data.qpos[self.qadr_x] = float(self.ffp_vis[0])
@@ -457,7 +402,6 @@ class MPIScannerEnvDist(gym.Env):
         ball_xyz, ball_v = self._get_ball_state()
         dist = float(np.linalg.norm(self._target_xyz - ball_xyz))
 
-        # ---------------- Distance-minimization reward ----------------
         progress = float(self._prev_dist - dist)
         self._prev_dist = dist
         act_pen = float(np.sum(a3 * a3))
@@ -465,10 +409,9 @@ class MPIScannerEnvDist(gym.Env):
         self._prev_action = a3.copy()
         vel_pen = float(ball_v @ ball_v)
 
-        success = dist < SUCCESS_THRESH        # 3 cm
-        precision = dist < PRECISION_THRESH    # 1 cm (secondary metric)
+        success = dist < SUCCESS_THRESH
+        precision = dist < PRECISION_THRESH
 
-        # 3D safety bounds (backstop; the cage walls contain the ball physically)
         oob = (abs(ball_xyz[0]) > 0.175 or abs(ball_xyz[1]) > 0.175
                or ball_xyz[2] < -0.01 or ball_xyz[2] > 0.23)
 
@@ -479,10 +422,9 @@ class MPIScannerEnvDist(gym.Env):
         if dist < VEL_GATE_DIST:
             reward -= W_VEL * vel_pen
         if success:
-            reward += TERMINAL_BONUS    # single sparse bonus at 3 cm (proven 2D structure)
-        # NO /50 rescale (VecNormalize handles scaling)
+            reward += TERMINAL_BONUS
 
-        terminated = bool(success or oob)          # end on goal reached (3 cm) or escape
+        terminated = bool(success or oob)
         truncated = bool((not terminated) and self.steps >= self.max_steps)
 
         info = {
@@ -527,9 +469,6 @@ def make_env(frameskip, maxsteps, drive_max, mode, spawn_max=SPAWN_LIMIT, render
     return _thunk
 
 
-# ---------------------------------------------------------------------------
-# Training: SAC (recommended) or PPO baseline, with VecNormalize + curriculum
-# ---------------------------------------------------------------------------
 def build_model(algo, env, seed, log_dir, total_timesteps):
     if algo == "sac":
         from stable_baselines3 import SAC
@@ -541,7 +480,7 @@ def build_model(algo, env, seed, log_dir, total_timesteps):
             policy_kwargs=dict(net_arch=[256, 256]),
             tensorboard_log=log_dir, device="auto",
         )
-    else:  # ppo baseline with the research-fixed hyperparameters
+    else:
         from stable_baselines3 import PPO
 
         def lin_sched(initial):
@@ -563,8 +502,6 @@ def train(algo, mode, total_timesteps, frameskip, maxsteps, drive_max, seed,
     from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor, VecNormalize
     from stable_baselines3.common.callbacks import BaseCallback
 
-    # diag mode: spawns pinned near the target for the whole run (isolates whether
-    # the decay is z-stability itself vs far-spawn generalization).
     spawn0 = 0.05 if diag else (0.03 if curriculum else SPAWN_LIMIT)
     env = DummyVecEnv([make_env(frameskip, maxsteps, drive_max, mode, spawn_max=spawn0)])
     env = VecMonitor(env)
@@ -581,8 +518,6 @@ def train(algo, mode, total_timesteps, frameskip, maxsteps, drive_max, seed,
         def _on_step(self):
             infos = self.locals.get("infos", [])
             dones = self.locals.get("dones", None)
-            # curriculum: spawn radius 0.03 -> 0.13 over first 70% of budget.
-            # diag: DO NOT expand — keep spawns pinned near the target.
             if curriculum and not diag:
                 frac = min(1.0, self.num_timesteps / (0.7 * total_timesteps))
                 sm = 0.03 + frac * (SPAWN_LIMIT - 0.03)
@@ -629,9 +564,6 @@ def train(algo, mode, total_timesteps, frameskip, maxsteps, drive_max, seed,
           f"mean_final_dist(50) = {dm:.4f} m  (target={TARGET_OVERRIDE})")
 
 
-# ---------------------------------------------------------------------------
-# Evaluation / play / record — all load the model + VecNormalize stats
-# ---------------------------------------------------------------------------
 def _load(algo, model_path):
     if algo == "sac":
         from stable_baselines3 import SAC
@@ -707,7 +639,7 @@ def record(algo, model_path, episodes, frameskip, maxsteps, drive_max, mode,
     import imageio
     model = _load(algo, model_path)
     venv = _norm_env(model_path, frameskip, maxsteps, drive_max, mode)
-    raw = venv.unwrapped.envs[0].unwrapped  # base env for rendering
+    raw = venv.unwrapped.envs[0].unwrapped
 
     raw.model.vis.global_.offwidth = max(int(raw.model.vis.global_.offwidth), width)
     raw.model.vis.global_.offheight = max(int(raw.model.vis.global_.offheight), height)
@@ -715,7 +647,7 @@ def record(algo, model_path, episodes, frameskip, maxsteps, drive_max, mode,
     cam = mujoco.MjvCamera()
     cam.lookat[:] = [0.0, 0.0, 0.03]
     cam.distance = 0.75
-    cam.elevation = -35.0   # angled view so vertical (z) motion is visible
+    cam.elevation = -35.0
     cam.azimuth = 45.0
 
     root, ext = os.path.splitext(out_path)
@@ -754,7 +686,7 @@ def main():
     p.add_argument("--mode", type=str, default="xy", choices=["xy", "xyz"])
     p.add_argument("--timesteps", type=int, default=50000)
     p.add_argument("--episodes", type=int, default=10)
-    p.add_argument("--frameskip", type=int, default=4)   # 4 (was 2) for ~1.5x speed
+    p.add_argument("--frameskip", type=int, default=4)
     p.add_argument("--maxsteps", type=int, default=DEFAULT_MAX_STEPS)
     p.add_argument("--drive_max", type=float, default=240.0)
     p.add_argument("--seed", type=int, default=0)

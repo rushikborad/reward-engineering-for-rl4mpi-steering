@@ -1,25 +1,6 @@
-"""Experiment 5: robustness of SAC under sensor and actuator disturbances.
-
-Two training conditions are supported:
-
-* nominal: clean observations and commands;
-* robust: randomized sensor noise, actuator noise, episode bias and delay.
-
-Both policies are evaluated with the same 100 seeded starts under four
-conditions (clean, mild, medium and strong).  This gives a direct robustness
-curve rather than claiming robustness from one clean evaluation.
-
-Windows quick test:
-    py train_experiment5.py --modes robust --steps 10000 --seeds 0 --eval-episodes 10
-
-Full study:
-    py train_experiment5.py --modes nominal robust --steps 200000 --seeds 0 1 2 3 4
-"""
-
 from __future__ import annotations
 import sys as _sys
 from pathlib import Path as _Path
-# make the shared modules in <repo>/environment importable (added for the repository layout)
 _ENV = _Path(__file__).resolve().parent / "environment"
 _sys.path.insert(0, str(_ENV))
 
@@ -42,8 +23,6 @@ PROFILES = {
     "strong": dict(obs_noise_cm=0.40, action_noise_std=0.15, action_delay_steps=2, action_bias_std=0.08),
 }
 
-# The robust policy is trained on the medium condition.  This is deliberately
-# explicit so the thesis can state the training/evaluation distribution.
 TRAIN_PROFILES = {
     "nominal": PROFILES["clean"],
     "robust": PROFILES["medium"],
@@ -187,8 +166,6 @@ def train_one(args, mode: str, seed: int, summary_rows: list[dict]) -> None:
     tb_dir = Path(args.tensorboard_dir); tb_dir.mkdir(parents=True, exist_ok=True)
     results_dir = Path(args.results_dir); results_dir.mkdir(parents=True, exist_ok=True)
 
-    # A lightweight callback evaluates all four disturbance levels during
-    # training, producing a directly plot-able robustness learning curve.
     from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback
 
     class CurveCallback(BaseCallback):
@@ -305,4 +282,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

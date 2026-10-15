@@ -1,18 +1,6 @@
-"""Train and evaluate the Experiment 2 constraint-reward ablation.
-
-The task reward is fixed to the dense distance reward selected in Experiment 1.
-Only the following constraint terms vary: control magnitude, action smoothness,
-and field-of-view (FOV) containment.  Each case is trained with the same SAC
-hyperparameters, target, start distribution, budget and random seeds.
-
-Example:
-    py train_experiment2.py --steps 200000 --seeds 0 1 2 3 4
-"""
-
 from __future__ import annotations
 import sys as _sys
 from pathlib import Path as _Path
-# make the shared modules in <repo>/environment importable (added for the repository layout)
 _ENV = _Path(__file__).resolve().parent / "environment"
 _sys.path.insert(0, str(_ENV))
 
@@ -65,7 +53,6 @@ def make_env(args: argparse.Namespace, case: str, seed: int) -> Experiment2Env:
 
 
 def evaluate_model(model, args: argparse.Namespace, case: str, seed: int):
-    """Evaluate with identical deterministic start seeds and log constraints."""
     env = make_env(args, case, seed)
     rows: list[dict] = []
     success_threshold = args.success_cm / 100.0
@@ -380,4 +367,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

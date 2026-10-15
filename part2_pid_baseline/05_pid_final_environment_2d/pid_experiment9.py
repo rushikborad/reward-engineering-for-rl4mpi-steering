@@ -1,14 +1,5 @@
-"""PID baseline in the Experiment 9 environment (same target, spawns and 100 evaluation starts).
-
-    py pid_experiment9.py --episodes 100
-
-Uses the PID from pid_controller.py in the 2D focus-coil environment (Experiment 9), so starts are never
-outside the workspace and the 100 start points are the same as for every trained reward
-(evaluation seed 10000). Writes experiment9_results/pid_episodes.csv and prints a summary.
-"""
 import sys as _sys
 from pathlib import Path as _Path
-# make the shared modules in <repo>/environment importable (added for the repository layout)
 _ENV = _Path(__file__).resolve().parent / "environment"
 _sys.path.insert(0, str(_ENV))
 import argparse, csv, math
@@ -49,7 +40,7 @@ def main():
             err = env._target - pos; dist = float(np.linalg.norm(err))
             closest = min(closest, dist)
             cmd = env._target if dist < thr * 1.5 else env._target + pid(err, vel, dist)
-            act = np.clip((cmd - base.FIELD_CENTER) / base.FOCUS_REACH_AXIS, -1, 1).astype(np.float32)[:2]   # 2D: only the x and y channels
+            act = np.clip((cmd - base.FIELD_CENTER) / base.FOCUS_REACH_AXIS, -1, 1).astype(np.float32)[:2]
             _, _, term, trunc, info = env.step(act); steps += 1
             closest = min(closest, float(info["dist"]))
             success = bool(info["success"]); oob = bool(info["oob"])

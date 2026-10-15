@@ -1,14 +1,12 @@
-# render_video.py — record the 200K model at the target it was TRAINED on
 import numpy as np
 import reach_3d_sac_run7_200k as G
 
-# Freeze the target at the curriculum's final stage (frac 0.30, ~4 cm from centre)
 center = np.array([0.0, 0.0, 0.10])
 corner = np.array([0.10, 0.10, 0.10])
 frac = 0.30
-G.TARGET_OVERRIDE = tuple(center + frac * (corner - center))   # ~(0.03, 0.03, 0.10)
+G.TARGET_OVERRIDE = tuple(center + frac * (corner - center))
 
-G.MIN_SPAWN_DIST = 0.07     # spawns still >= 7 cm from that target
+G.MIN_SPAWN_DIST = 0.07
 G.SUCCESS_THRESH = 0.03
 
 G.record(

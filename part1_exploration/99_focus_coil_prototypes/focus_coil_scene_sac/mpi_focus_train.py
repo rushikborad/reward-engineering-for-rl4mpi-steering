@@ -1,18 +1,4 @@
-"""
-Train an RL agent on the focus-field 3D MPI environment (mpi_focus_env).
-
-The focus coils extend the reachable range far beyond drive-only (~5 cm -> ~15 cm),
-so targets can be placed much farther out. A success-gated curriculum grows the
-spawn distance as the agent succeeds.
-
-Train:
-  py mpi_focus_train.py --algo sac --steps 200000 --curriculum --success-cm 3
-Evaluate:
-  py mpi_focus_train.py --eval-only --algo sac --model mpi_focus_sac --episodes 100
-TensorBoard:
-  tensorboard --logdir tb_focus
-"""
-import sys as _sys, pathlib as _pl  # env-path
+import sys as _sys, pathlib as _pl
 _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent / "environment"))
 import argparse, numpy as np
 from collections import deque
@@ -41,7 +27,6 @@ class CurriculumTB(BaseCallback):
             self.logger.record("custom/dist_to_target",float(np.nanmean(self.dist)))
             self.logger.record("custom/precision_1cm_50",float(np.mean(self.prec)))
             self.logger.record("custom/spawn_max",self._cur)
-        # success-gated spawn growth
         if self.curriculum and self.env_ref is not None and self._since>=40:
             if len(self.succ)>=1 and np.mean(self.succ)>=0.55 and self._cur<SPAWN_MAX:
                 self._cur=min(SPAWN_MAX,self._cur+0.01); self._since=0
@@ -94,7 +79,7 @@ def main():
     if args.algo=="sac":
         model=SAC("MlpPolicy",env,verbose=1,buffer_size=300000,batch_size=256,gamma=0.99,
                   tau=0.005,learning_rate=3e-4,learning_starts=3000,
-                  ent_coef="auto_0.5",target_entropy=-3.0,   # keep exploring (6-D action)
+                  ent_coef="auto_0.5",target_entropy=-3.0,
                   policy_kwargs=dict(net_arch=[256,256]),tensorboard_log=args.logdir,seed=args.seed)
     else:
         model=PPO("MlpPolicy",env,verbose=1,n_steps=2048,batch_size=256,gamma=0.99,

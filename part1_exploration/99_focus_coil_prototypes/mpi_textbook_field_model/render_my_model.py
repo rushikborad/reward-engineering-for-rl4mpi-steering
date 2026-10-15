@@ -1,20 +1,4 @@
-"""
-render_my_model.py — render a video of YOUR trained model, drawing the robot,
-target and field-free point at their TRUE WORLD positions (honest video).
-
-The env reads the sphere via joint values while the sphere body has a base
-offset, so a naive video can look wrong. This script draws everything from
-data.xpos (real world coordinates) and reports the true world-frame distance,
-so what you see = what is measured. The model still SEES the observations it
-trained on (env._obs unchanged), so this is faithful to your trained policy.
-
-USAGE
-  py render_my_model.py --algo sac --model mpi3d_book_sac.zip --env mpi3d_book_env --episodes 10 --out my_run.mp4
-  py render_my_model.py --algo sac --model focus_sac.zip --env focus_env --episodes 10 --out my_run.mp4
-
-Requires the env module (e.g. mpi3d_book_env.py) and its scene XML in the folder.
-"""
-import sys as _sys, pathlib as _pl  # env-path
+import sys as _sys, pathlib as _pl
 _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent / "environment"))
 import argparse, importlib
 import numpy as np

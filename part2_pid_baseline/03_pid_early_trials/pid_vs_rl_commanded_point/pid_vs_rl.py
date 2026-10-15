@@ -1,28 +1,4 @@
-"""
-PID vs RL comparison on the SAME 3D MPI FFP-following task.
-
-Both controllers act through the identical interface: they output a commanded
-Field-Free Point (the env's action, in [-1,1]^3 = FFP position / FFP_RANGE), and
-the environment's magnetic gradient pulls the sphere toward that FFP. The only
-difference is HOW the command is produced:
-
-  * PID : classical 3-axis PID on the position error (target - pos).
-  * RL  : a trained PPO/SAC policy (deterministic).
-
-Everything else is identical: same env, same physics, same spawns (seeded),
-same success thresholds, same episode limit. This makes the comparison fair.
-
-Usage:
-  # PID only, swept over success thresholds
-  py pid_vs_rl.py --mode pid --episodes 200
-
-  # RL only (a trained model)
-  py pid_vs_rl.py --mode rl --algo sac --model mpi3d_sac --episodes 200
-
-  # both, side by side (RL model required)
-  py pid_vs_rl.py --mode both --algo sac --model mpi3d_sac --episodes 200
-"""
-import sys as _sys, pathlib as _pl  # env-path
+import sys as _sys, pathlib as _pl
 _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent / "environment"))
 import argparse
 import numpy as np
@@ -31,18 +7,15 @@ from mpi3d_env import MPIScanner3DEnv, TARGET, FFP_RANGE, MAX_STEPS_EVAL
 
 
 class PID3D:
-    """Independent PID on each axis; output is a commanded FFP (metres)."""
     def __init__(self, kp=1.4, ki=0.0, kd=0.9, dt=0.004):
         self.kp, self.ki, self.kd, self.dt = kp, ki, kd, dt
         self.i = np.zeros(3); self.prev = None
     def reset(self):
         self.i = np.zeros(3); self.prev = None
-    def __call__(self, err):                     # err = target - pos  (m)
+    def __call__(self, err):
         self.i += err * self.dt
         d = np.zeros(3) if self.prev is None else (err - self.prev)/self.dt
         self.prev = err.copy()
-        # PID output interpreted as a desired FFP OFFSET beyond the target, so
-        # the sphere is pulled onto the target; command = target + PID(err)
         u = self.kp*err + self.ki*self.i + self.kd*d
         return u
 
@@ -61,12 +34,10 @@ def run_pid_episode(env, pid, spawn):
     while not done:
         pos = env.data.qpos[env._sx:env._sx+3]
         err = TARGET - pos
-        ffp_cmd = TARGET + pid(err)                       # desired FFP (m)
+        ffp_cmd = TARGET + pid(err)
         action = np.clip(ffp_cmd/FFP_RANGE, -1, 1).astype(np.float32)
         obs, r, term, trunc, info = env.step(action)
         min_dist = min(min_dist, info["dist"])
-        # keep going past the 2 cm success stop so tighter thresholds can be
-        # scored fairly; only stop on timeout or out-of-bounds
         done = trunc or info["oob"]
     return min_dist, info
 
@@ -84,8 +55,6 @@ def run_rl_episode(env, model, spawn):
         a,_ = model.predict(obs, deterministic=True)
         obs, r, term, trunc, info = env.step(a)
         min_dist = min(min_dist, info["dist"])
-        # keep going past the 2 cm success stop so tighter thresholds can be
-        # scored fairly; only stop on timeout or out-of-bounds
         done = trunc or info["oob"]
     return min_dist, info
 
@@ -121,7 +90,7 @@ def main():
                     help="scene file: easy_3d_from2d.xml (with table) or easy_3d_clean.xml (no obstruction)")
     args=ap.parse_args()
 
-    spawns=spawn_list(args.episodes, args.seed)   # SAME spawns for both
+    spawns=spawn_list(args.episodes, args.seed)
     env=MPIScanner3DEnv(xml=args.xml, max_steps=MAX_STEPS_EVAL, seed=0)
     dt=env.model.opt.timestep*env.frame_skip
 
@@ -141,7 +110,6 @@ def main():
             md,info=run_rl_episode(env,model,sp); mins.append(md); infos.append(info)
         results[f"RL-{args.algo.upper()}"]=score(mins,infos)
 
-    # print comparison table
     cols=["@2.0cm","@1.0cm","@0.5cm","mean_closest_cm","oob_pct"]
     hdr=f"{'controller':>12} | "+" | ".join(f"{c:>15}" for c in cols)
     print(hdr); print("-"*len(hdr))

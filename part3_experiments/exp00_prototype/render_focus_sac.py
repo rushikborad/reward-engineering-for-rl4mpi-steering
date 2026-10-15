@@ -1,11 +1,5 @@
-"""Render an honest world-frame MP4 of a trained focus-field SAC/PPO policy.
-
-The video uses easy_3d_focus_coils.xml through MPI3DBookEnv and selects the
-book_focus_overview camera, so all three focus-coil pairs remain visible.
-"""
 import sys as _sys
 from pathlib import Path as _Path
-# make the shared modules in <repo>/environment importable (added for the repository layout)
 _ENV = _Path(__file__).resolve().parent / "environment"
 _sys.path.insert(0, str(_ENV))
 from pathlib import Path
@@ -22,7 +16,6 @@ def render_model(model, episodes=10, max_steps=400, success_thresh=0.02,
                  target=(0.02, 0.02, 0.10), spawn_min=0.01, spawn_max=0.06,
                  out="easy_3d_focus_coil_sac.mp4", width=960, height=720,
                  fps=25, seed=2000):
-    """Evaluate *model* and stream rendered frames directly to an MP4 file."""
     env = MPI3DBookEnv(max_steps=max_steps, success_thresh=success_thresh,
                        target=target, seed=seed)
     env.set_spawn_range(spawn_min, spawn_max)

@@ -1,21 +1,6 @@
-"""Experiment 9: the 2D focus-coil environment — all seven rewards, same protocol as the 3D experiments.
-
-The environment is the 3D focus-coil model restricted to the horizontal plane through the target (see experiment9_env.py):
-same dynamics, target (-2,-5,10) cm, start distance 3-10 cm, success 2 cm, 400-step episodes, same reward code, same SAC / PPO
-settings (SAC target entropy = -dim(action) as in 3D), 100 deterministic test episodes (evaluation seed 10000) every 25,000 steps.
-
-Comparable metric for every reward: eval_threshold_rate (closest distance <= 2 cm).
-
-Plan A (PPO, 35 runs, about 4 hours):
-    py train_experiment9.py --algorithms ppo --seeds 0 1 2 3 4 --steps 200000 --eval-episodes 100
-Quick smoke test:
-    py train_experiment9.py --algorithms ppo --rewards waypoint --seeds 0 --steps 10000 --eval-episodes 20
-"""
-
 from __future__ import annotations
 import sys as _sys
 from pathlib import Path as _Path
-# make the shared modules in <repo>/environment importable (added for the repository layout)
 _ENV = _Path(__file__).resolve().parent / "environment"
 _sys.path.insert(0, str(_ENV))
 
@@ -31,12 +16,10 @@ import numpy as np
 
 from experiment9_env import Experiment9Env
 
-# --- SAFETY CHECK: refuse to run if starts can fall outside the workspace -----
 import inspect as _inspect
 if "spawn_rejections" not in _inspect.getsource(Experiment9Env.reset):
     raise RuntimeError("experiment9_env.py is missing the spawn-rejection check; do not train with it.")
 del _inspect
-# ------------------------------------------------------------------------------
 
 
 REWARD_TYPES = ("waypoint", "shell", "well", "rings", "sparse", "dense", "pbrs")
@@ -71,7 +54,6 @@ def make_env(args: argparse.Namespace, reward_type: str, seed: int) -> Experimen
 
 
 def evaluate_model(model, args: argparse.Namespace, reward_type: str, seed: int):
-    """Evaluate every reward using identical deterministic start seeds."""
     env = make_env(args, reward_type, seed)
     rows = []
     success_threshold = args.success_cm / 100.0
@@ -211,7 +193,7 @@ def create_model(args, env, seed: int, tensorboard_dir: Path, run_id: str, algor
             learning_rate=3e-4,
             learning_starts=3000,
             ent_coef="auto_0.5",
-            target_entropy=-float(env.action_space.shape[0]),  # = -dim(action): -3 in 3D (as before), -2 in 2D
+            target_entropy=-float(env.action_space.shape[0]),
             policy_kwargs=dict(net_arch=[256, 256]),
         )
     return PPO(
@@ -249,13 +231,10 @@ def read_csv_rows(path: Path) -> list[dict]:
 
 
 def normalised_success_auc(curve_rows: list[dict], total_steps: int) -> float:
-    """Compute the success-learning AUC without deprecated NumPy helpers."""
     if len(curve_rows) < 2 or total_steps <= 0:
         return math.nan
     x = np.asarray([float(row["step"]) for row in curve_rows], dtype=float)
     y = np.asarray([float(row["eval_success_rate"]) for row in curve_rows], dtype=float)
-    # Trapezoidal integration written explicitly for NumPy 2.4+, where the
-    # former np.trapz alias is no longer available.
     area = float(np.sum(0.5 * (y[1:] + y[:-1]) * np.diff(x)))
     return area / float(total_steps)
 

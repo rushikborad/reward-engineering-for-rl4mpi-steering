@@ -1,65 +1,39 @@
-"""
-mpi_focus_env.py — faithful 3D MPI steering environment with FOCUS-FIELD coils.
-
-Physics (all real, no abstraction):
-  * Magnetic field from every coil via the Biot-Savart law (circular loops).
-  * SELECTION field: a strong gradient with a zero (the field-free point, FFP).
-  * DRIVE coils: fine, fast currents that move the FFP a few cm (the ~8 cm limit).
-  * FOCUS coils: strong, near-homogeneous currents that SHIFT the whole FFP
-    region far — extending the reachable range well beyond drive-only
-    (Knopp & Buzug, Sec. 2.6: focus field for large field-of-view).
-  * Force on the particle: F = 0.5 * K * grad(|B|^2)  (toward the FFP), minus
-    Stokes drag F = -6*pi*eta*r*v.
-
-Action (6-D):  [drive_x, drive_y, drive_z, focus_x, focus_y, focus_z] in [-1,1].
-Observation (20-D): pos(3) vel(3) ffp(3) to_target(3) dist(1) drive(3) focus(3) u_rx(1).
-Reward: potential-based shaping (PBRS) toward the target, +50 success at 3 cm.
-
-Usage:
-  py mpi_focus_env.py --check                 # sanity-check physics & reachable range
-  py mpi_focus_train.py --train --curriculum  # train (separate trainer)
-"""
 import numpy as np
 import mujoco
 import gymnasium as gym
 from gymnasium import spaces
 
-# ---------------- physical constants ----------------
 MU0        = 4e-7 * np.pi
-COIL_R_DRV = 0.08          # drive/selection coil radius (m)
-COIL_R_FOC = 0.14          # focus coil radius (m)
-N_SEG      = 12            # segments per coil loop for Biot-Savart
-SEL_CURRENT= 300.0         # fixed selection current (sets the gradient / FFP)
-DRIVE_MAX  = 90.0          # limited drive current (few-cm FFP reach, SAR/PNS analogue)
-FOCUS_MAX  = 900.0         # strong focus current (extends FFP reach far)
-CHI        = 0.35          # effective susceptibility scale (tuned, controllable)
-ETA        = 0.02          # drag viscosity
+COIL_R_DRV = 0.08
+COIL_R_FOC = 0.14
+N_SEG      = 12
+SEL_CURRENT= 300.0
+DRIVE_MAX  = 90.0
+FOCUS_MAX  = 900.0
+CHI        = 0.35
+ETA        = 0.02
 SPHERE_R   = 0.008
 MASS       = 0.01
-A_MAX      = 200.0         # accel cap (force clip = MASS*A_MAX)
+A_MAX      = 200.0
 FFP_SMOOTH = 0.6
 FFP_EPS    = 2e-3
 
-# ---------------- task constants ----------------
 TARGET_DEFAULT = (0.05, 0.05, 0.06)
 SUCCESS_THRESH = 0.03
 PREC_THRESH    = 0.01
-WORKSPACE      = 0.20      # |pos| beyond this = out of bounds (focus extends reach)
+WORKSPACE      = 0.20
 SPAWN_MIN      = 0.025
-SPAWN_MAX      = 0.10      # targets within the precisely-reachable range
-REACH_MAX      = 0.11      # commanded FFP range where the solver is precise (<1cm)
+SPAWN_MAX      = 0.10
+REACH_MAX      = 0.11
 
-# reward coeffs (PBRS)
 K_PROG=20.0; GAMMA=0.99; K_CTRL=0.01; K_VEL=0.05; VEL_GATE=0.06
 K_SUCC=50.0; K_HOLD=1.0
 
 MAX_STEPS_DEFAULT = 400
 
 
-# ---------------- Biot-Savart (vectorized) ----------------
 _LOOP_CACHE={}
 def _loop_geometry(center, axis, radius, n_seg=N_SEG):
-    """Precompute segment midpoints and dl vectors for a loop (cached)."""
     key=(tuple(center),tuple(axis),radius,n_seg)
     g=_LOOP_CACHE.get(key)
     if g is not None: return g
@@ -67,18 +41,18 @@ def _loop_geometry(center, axis, radius, n_seg=N_SEG):
     ref=np.array([1.0,0,0]) if abs(axis[0])<0.9 else np.array([0,1.0,0])
     e1=np.cross(axis,ref); e1/=np.linalg.norm(e1); e2=np.cross(axis,e1)
     phis=np.linspace(0,2*np.pi,n_seg,endpoint=False); dphi=2*np.pi/n_seg
-    seg_pts=center+radius*(np.cos(phis)[:,None]*e1+np.sin(phis)[:,None]*e2)   # (n_seg,3)
-    tang=(-np.sin(phis)[:,None]*e1+np.cos(phis)[:,None]*e2)                    # (n_seg,3)
-    dl=tang*radius*dphi                                                        # (n_seg,3)
+    seg_pts=center+radius*(np.cos(phis)[:,None]*e1+np.sin(phis)[:,None]*e2)
+    tang=(-np.sin(phis)[:,None]*e1+np.cos(phis)[:,None]*e2)
+    dl=tang*radius*dphi
     _LOOP_CACHE[key]=(seg_pts,dl)
     return seg_pts,dl
 
 def _loop_B(point, center, axis, radius, current, n_seg=N_SEG):
     seg_pts,dl=_loop_geometry(center,axis,radius,n_seg)
-    rvec=point-seg_pts                      # (n_seg,3)
-    rn=np.linalg.norm(rvec,axis=1)          # (n_seg,)
+    rvec=point-seg_pts
+    rn=np.linalg.norm(rvec,axis=1)
     rn=np.where(rn<1e-6,1e9,rn)
-    cross=np.cross(dl,rvec)                 # (n_seg,3)
+    cross=np.cross(dl,rvec)
     B=(cross/(rn**3)[:,None]).sum(axis=0)
     return MU0*current/(4*np.pi)*B
 
@@ -98,15 +72,12 @@ class MPIReachEnv(gym.Env):
         self.rng = np.random.default_rng(seed)
         self._target = np.array(target, float)
 
-        # joint addresses
         j=lambda n: self.model.jnt_qposadr[mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, n)]
         self.qx,self.qy,self.qz = j("sx"),j("sy"),j("sz")
         self.fx,self.fy,self.fz = j("fx"),j("fy"),j("fz")
 
-        # coil geometry: (center, axis, radius) for drive and focus, per axis
         self.drive = self._coils(COIL_R_DRV, 0.16, 0.20, 0.10)
         self.focus = self._coils(COIL_R_FOC, 0.26, 0.30, 0.20)
-        # selection coils: same positions as drive but fixed strong opposing pair
         self.sel   = self.drive
 
         self.action_space = spaces.Box(-1,1,shape=(3,),dtype=np.float32)
@@ -118,7 +89,6 @@ class MPIReachEnv(gym.Env):
         self._build_current_table()
 
     def _coils(self, r, dx, zp, zn):
-        """Return list of (center, axis, radius) for an x/y/z opposing-pair set."""
         ax=np.array([1.0,0,0]); ay=np.array([0,1.0,0]); az=np.array([0,0,1.0])
         return {
             'x': [(np.array([ dx,0,0.05]),ax,r), (np.array([-dx,0,0.05]),ax,r)],
@@ -127,8 +97,6 @@ class MPIReachEnv(gym.Env):
         }
 
     def _build_current_table(self, n=11, rng_m=None):
-        """Precompute currents that place the FFP on a 3D grid of points (once).
-        Cached to disk so it only builds one time across all runs."""
         import os
         R = REACH_MAX
         xs=np.linspace(-R,R,n); ys=np.linspace(-R,R,n); zs=np.linspace(0.02,0.10,5)
@@ -148,8 +116,6 @@ class MPIReachEnv(gym.Env):
         self._tab_ready=True
 
     def _solve_currents(self, ffp_target, warm=None, steps=5):
-        """Damped Gauss-Newton for the 6 currents putting the FFP at target.
-        Used only during table build (not per-step)."""
         ft=np.array(ffp_target,float)
         I=np.zeros(6) if warm is None else warm.copy()
         best=I.copy(); best_err=1e9
@@ -170,7 +136,6 @@ class MPIReachEnv(gym.Env):
         return best
 
     def _lookup_currents(self, ffp_target):
-        """Trilinear interpolation of currents for a desired FFP (fast + smooth)."""
         x,y,z=ffp_target
         xs,ys,zs=self._tab_xs,self._tab_ys,self._tab_zs
         def bracket(v,arr):
@@ -185,7 +150,6 @@ class MPIReachEnv(gym.Env):
                     w=((tx if dx else 1-tx)*(ty if dy else 1-ty)*(tz if dz else 1-tz))
                     I+=w*self._tab[ix+dx,iy+dy,iz+dz]
         return I[:3].copy(), I[3:].copy()
-        """Return list of (center, axis, radius) for an x/y/z opposing-pair set."""
         ax=np.array([1.0,0,0]); ay=np.array([0,1.0,0]); az=np.array([0,0,1.0])
         return {
             'x': [(np.array([ dx,0,0.05]),ax,r), (np.array([-dx,0,0.05]),ax,r)],
@@ -193,22 +157,17 @@ class MPIReachEnv(gym.Env):
             'z': [(np.array([0,0,zp]),az,r),     (np.array([0,0,-zn]),az,r)],
         }
 
-    # ---- field computation ----
     def _B_total(self, point, I_drive, I_focus):
         B=np.zeros(3)
-        # selection: fixed opposing currents on x pair create a gradient/FFP baseline
-        # (opposing signs make the field cancel near centre -> a zero point)
         for sgn,(c,a,r) in zip([+1,-1], self.sel['x']):
             B+=_loop_B(point,c,a,r, sgn*SEL_CURRENT)
         for sgn,(c,a,r) in zip([+1,-1], self.sel['y']):
             B+=_loop_B(point,c,a,r, sgn*SEL_CURRENT)
         for sgn,(c,a,r) in zip([+1,-1], self.sel['z']):
             B+=_loop_B(point,c,a,r, sgn*SEL_CURRENT*0.5)
-        # drive: same-sign pair -> shifts the FFP a little
         for ax_i,ax in enumerate(['x','y','z']):
             for (c,a,r) in self.drive[ax]:
                 B+=_loop_B(point,c,a,r, I_drive[ax_i])
-        # focus: same-sign, strong -> shifts the FFP a lot
         for ax_i,ax in enumerate(['x','y','z']):
             for (c,a,r) in self.focus[ax]:
                 B+=_loop_B(point,c,a,r, I_focus[ax_i])
@@ -239,15 +198,11 @@ class MPIReachEnv(gym.Env):
         return p
 
     def _currents_for_ffp(self, ffp_target):
-        """Solve drive+focus currents so the field-free point lands at ffp_target.
-        Uses the faithful field via a damped Gauss-Newton on the 6 currents; the
-        FFP is genuinely produced by real Biot-Savart superposition. Cached per
-        rounded target for speed. Returns (I_drive(3), I_focus(3))."""
         key=tuple(np.round(ffp_target,3))
         if not hasattr(self,'_cur_cache'): self._cur_cache={}
         if key in self._cur_cache: return self._cur_cache[key]
         ft=np.array(ffp_target,float)
-        I=np.zeros(6)  # [drive xyz, focus xyz]
+        I=np.zeros(6)
         best=I.copy(); best_err=1e9
         def ffp_of(I):
             return self._solve_ffp(I[:3], I[3:], p0=ft)
@@ -255,13 +210,11 @@ class MPIReachEnv(gym.Env):
             p=ffp_of(I); err=ft-p; en=np.linalg.norm(err)
             if en<best_err: best_err=en; best=I.copy()
             if en<0.003: break
-            # Jacobian d(ffp)/d(current) per component (finite diff)
             J=np.zeros((3,6))
             for k in range(6):
                 d = (DRIVE_MAX if k<3 else FOCUS_MAX)*0.2
                 e=I.copy(); e[k]+=d
                 pk=ffp_of(e); J[:,k]=(pk-p)/d
-            # least-squares step, damped
             try: step=np.linalg.lstsq(J, err, rcond=None)[0]
             except Exception: break
             step=np.clip(step*0.6, -np.r_[[DRIVE_MAX]*3,[FOCUS_MAX]*3]*0.4,
@@ -273,13 +226,8 @@ class MPIReachEnv(gym.Env):
         return best[:3],best[3:]
 
     def _currents(self, action):
-        # ACTION = commanded FFP position (normalised to the reachable workspace).
-        # We solve the faithful drive+focus currents that place the real
-        # field-free point there; the particle then follows it. This keeps the
-        # physics faithful while giving the agent a controllable, reach-capable
-        # action that maps directly to where the robot will go.
         a=np.clip(action,-1,1)
-        self.ffp_cmd = a*REACH_MAX                     # desired FFP (m)
+        self.ffp_cmd = a*REACH_MAX
         Id,If=self._lookup_currents(self.ffp_cmd)
         self.I_drive=Id; self.I_focus=If
         return Id,If
@@ -296,7 +244,6 @@ class MPIReachEnv(gym.Env):
     def reset(self,*,seed=None,options=None):
         if seed is not None: self.rng=np.random.default_rng(seed)
         mujoco.mj_resetData(self.model,self.data)
-        # spawn on a shell around the target
         for _ in range(100):
             v=self.rng.normal(size=3); v/=np.linalg.norm(v)
             d=self.rng.uniform(SPAWN_MIN,self.spawn_max)
@@ -304,7 +251,6 @@ class MPIReachEnv(gym.Env):
             if np.linalg.norm(sp-self._target)>=SPAWN_MIN: break
         self.data.qpos[[self.qx,self.qy,self.qz]]=sp
         self.data.qvel[:]=0
-        # target marker (mocap)
         tid=mujoco.mj_name2id(self.model,mujoco.mjtObj.mjOBJ_BODY,"target")
         self.model.body_pos[tid]=self._target
         mujoco.mj_forward(self.model,self.data)
@@ -321,7 +267,6 @@ class MPIReachEnv(gym.Env):
         action=np.clip(action,-1,1).astype(np.float32)
         Id,If=self._currents(action)
         self.ffp=self._solve_ffp(Id,If,p0=self.ffp)
-        # move FFP marker
         self.data.qpos[[self.fx,self.fy,self.fz]]=self.ffp
         frame_skip=2
         for _ in range(frame_skip):
@@ -360,7 +305,6 @@ def make_env(seed=0, **kw):
     return _f
 
 
-# ---------------- sanity check ----------------
 if __name__=="__main__":
     import argparse
     ap=argparse.ArgumentParser(); ap.add_argument("--check",action="store_true"); a=ap.parse_args()
@@ -368,7 +312,6 @@ if __name__=="__main__":
     obs,_=env.reset()
     print("obs dim:",obs.shape,"(expect 20)")
     print("action dim:",env.action_space.shape,"(expect 6)")
-    # reachability: how far can drive alone vs drive+focus push the FFP?
     def reach(use_focus):
         best=0
         for ax in [-1,1]:
@@ -381,6 +324,5 @@ if __name__=="__main__":
         return best
     print("FFP reach, DRIVE only  : %.1f cm"%(reach(False)*100))
     print("FFP reach, FOCUS on x  : %.1f cm"%(reach(True)*100))
-    # step smoke test
     for _ in range(5): obs,r,t1,t2,info=env.step(env.action_space.sample())
     print("stepped OK, dist=%.3f m, u_rx=%.4f"%(info["dist"],env.u_rx))

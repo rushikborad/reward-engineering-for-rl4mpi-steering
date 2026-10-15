@@ -1,4 +1,3 @@
-"""Check close() method in ppo_mpi_scanner.py"""
 with open('ppo_mpi_scanner.py', 'r', encoding='utf-8') as f:
     lines = f.readlines()
 

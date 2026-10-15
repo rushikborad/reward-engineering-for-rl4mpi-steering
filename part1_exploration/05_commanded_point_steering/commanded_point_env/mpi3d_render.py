@@ -1,12 +1,4 @@
-"""
-Record the trained RL agent steering the sphere to the target using ONLY the
-learned policy (no waypoints, no spline). Renders several episodes to one MP4,
-with a burned-in label showing the spawn distance and result.
-
-Usage:
-  py rl_render_video.py --model rl_mpi_ppo --algo ppo --episodes 6 --out rl_agent.mp4
-"""
-import sys as _sys, pathlib as _pl  # env-path
+import sys as _sys, pathlib as _pl
 _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent / "environment"))
 import argparse
 import numpy as np
@@ -14,7 +6,6 @@ import mujoco
 import imageio.v2 as imageio
 from mpi3d_env import MPIScanner3DEnv, TARGET, MAX_STEPS_EVAL
 
-# tiny bitmap font (subset) for labels
 FONT = {
  '0':["01110","10001","10011","10101","11001","10001","01110"],
  '1':["00100","01100","00100","00100","00100","00100","01110"],
@@ -78,13 +69,11 @@ def main():
     from mpi3d_env import MAZE_LIMIT
     model = (PPO if args.algo=="ppo" else SAC).load(args.model)
 
-    thr = args.success_cm / 100.0  # success radius in metres
+    thr = args.success_cm / 100.0
 
     env = MPIScanner3DEnv(max_steps=MAX_STEPS_EVAL, seed=args.seed)
     renderer = mujoco.Renderer(env.model, height=args.height, width=args.width)
     cam = mujoco.MjvCamera(); mujoco.mjv_defaultCamera(cam)
-    # wide view: look at the scene centre and pull back so the whole cage,
-    # coils and the full path from spawn to target stay in frame
     cam.lookat[:] = [0.0, 0.0, 0.02]
     cam.distance = 0.62
     cam.azimuth = 135
@@ -95,7 +84,7 @@ def main():
     hits = 0
     for ep in range(args.episodes):
         obs,_ = env.reset()
-        d0 = float(np.linalg.norm(obs[9:12])) * 100  # spawn dist cm (to_target)
+        d0 = float(np.linalg.norm(obs[9:12])) * 100
         min_dist = d0/100.0
         frames = []; k = 0; done=False
         while not done and k < MAX_STEPS_EVAL:
@@ -107,10 +96,9 @@ def main():
                 renderer.update_scene(env.data, camera=cam)
                 frames.append(renderer.render().copy())
             k += 1
-            # stop when the chosen threshold is reached, OOB, or episode ends
             if dist < thr or info["oob"]:
                 break
-            done = trunc  # keep going past env's own success stop to score any thr
+            done = trunc
         renderer.update_scene(env.data, camera=cam)
         last = renderer.render().copy()
         for _ in range(int(args.fps*0.8)): frames.append(last.copy())

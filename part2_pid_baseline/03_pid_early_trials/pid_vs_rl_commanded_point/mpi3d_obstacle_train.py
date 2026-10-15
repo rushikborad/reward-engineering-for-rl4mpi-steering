@@ -1,18 +1,4 @@
-"""
-Train an RL agent on the OBSTACLE env (mpi3d_obstacle_env), where a straight-
-line PID fails and RL must learn to route over the wall gap.
-
-TensorBoard scalars: success_rate_50, dist_to_target, oob_rate_50, wall_pen_50,
-plus all SB3 built-ins.
-
-Train:
-  py mpi3d_obstacle_train.py --algo sac --steps 250000 --success-cm 1
-Evaluate a saved model:
-  py mpi3d_obstacle_train.py --eval-only --algo sac --model mpi3d_obstacle_sac --success-cm 1
-TensorBoard:
-  tensorboard --logdir tb_obstacle
-"""
-import sys as _sys, pathlib as _pl  # env-path
+import sys as _sys, pathlib as _pl
 _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent / "environment"))
 import argparse, numpy as np
 from collections import deque
@@ -23,8 +9,6 @@ MAX_STEPS_EVAL = 500
 
 
 class CurriculumCB(BaseCallback):
-    """Advance spawn-difficulty as the agent succeeds. Starts easy (spawn above
-    the gap) and moves to full near-side spawns once success is high enough."""
     def __init__(self, envs, step_up=0.1, thresh=0.6, window=50):
         super().__init__(0)
         self.envs=envs; self.step_up=step_up; self.thresh=thresh
@@ -113,15 +97,12 @@ def main():
         model=PPO("MlpPolicy",venv,verbose=1,n_steps=1024,batch_size=256,gae_lambda=0.95,
                   gamma=0.99,ent_coef=0.01,vf_coef=1.0,learning_rate=3e-4,
                   policy_kwargs=dict(net_arch=[128,128]),tensorboard_log=args.logdir,seed=args.seed)
-        # NOTE: curriculum callback can't reach SubprocVecEnv workers directly;
-        # use --n-envs 1 to enable curriculum, or rely on reward shaping alone.
         if args.n_envs==1:
             cur_envs=[venv.envs[0].unwrapped]
     else:
         env=MPIScannerObstacleEnv(max_steps=300,success_thresh=thr,seed=args.seed,curriculum=True)
-        env.set_curriculum(0.0)                     # start easy
+        env.set_curriculum(0.0)
         cur_envs=[env]
-        # target_entropy less negative -> keeps more exploration (avoids collapse)
         model=SAC("MlpPolicy",env,verbose=1,buffer_size=300000,batch_size=256,gamma=0.99,
                   tau=0.005,learning_rate=3e-4,learning_starts=2000,ent_coef="auto_0.5",
                   target_entropy=-1.0,

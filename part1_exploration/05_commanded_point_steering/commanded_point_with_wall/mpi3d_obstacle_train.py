@@ -1,18 +1,4 @@
-"""
-Train an RL agent on the OBSTACLE env (mpi3d_obstacle_env), where a straight-
-line PID fails and RL must learn to route over the wall gap.
-
-TensorBoard scalars: success_rate_50, dist_to_target, oob_rate_50, wall_pen_50,
-plus all SB3 built-ins.
-
-Train:
-  py mpi3d_obstacle_train.py --algo sac --steps 250000 --success-cm 1
-Evaluate a saved model:
-  py mpi3d_obstacle_train.py --eval-only --algo sac --model mpi3d_obstacle_sac --success-cm 1
-TensorBoard:
-  tensorboard --logdir tb_obstacle
-"""
-import sys as _sys, pathlib as _pl  # env-path
+import sys as _sys, pathlib as _pl
 _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent / "environment"))
 import argparse, numpy as np
 from collections import deque

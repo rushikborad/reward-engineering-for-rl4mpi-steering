@@ -1,22 +1,3 @@
-"""
-Record 10 PID reaching runs (spanning the four distance bands) into ONE MP4.
-
-Bands and how many clips from each:
-    7    - 9     cm : 3 runs
-    9    - 11    cm : 3 runs
-    11   - 12.5  cm : 2 runs
-    12.5 - 14.001 cm: 2 runs
-                      -------
-                      10 runs total
-
-Each clip spawns the robot at the chosen distance in a random 3D direction,
-runs the PID controller to the target at (-5,-5,+5) cm, and is labelled with
-its band, distance and hit/miss. Clips are concatenated back-to-back.
-
-Run:
-  py record_multi.py --out pid_10runs.mp4
-  py record_multi.py --out pid_10runs.mp4 --seed 5 --fps 60
-"""
 import argparse
 import numpy as np
 import mujoco
@@ -32,9 +13,8 @@ KP, KI, KD = 40.0, 2.0, 8.0
 CTRL_CLIP = 1.0
 MAX_STEPS = 8000
 WP_REACH_CM = 1.0
-VIDEO_MAX_STEPS = 3500  # per-clip cap (curved paths are longer than straight)
+VIDEO_MAX_STEPS = 3500
 
-# (low, high, n_runs, label) — 10 runs total
 BANDS = [
     (7.0,  9.0,   3, "7-9 cm"),
     (9.0,  11.0,  3, "9-11 cm"),
@@ -44,20 +24,15 @@ BANDS = [
 
 
 def spawn_at(rng, dist_cm):
-    """Random 3D direction at a fixed distance from the target, biased toward
-    open space (away from the nearby cage walls) so runs don't wedge."""
     for _ in range(50):
         v = rng.normal(size=3); v /= np.linalg.norm(v)
         cand = TARGET_CM + v * dist_cm
-        # keep spawn comfortably inside the cage interior (cm):
-        #   x,y in about [-16, 16], z in about [1, 20]
         if -16 < cand[0] < 16 and -16 < cand[1] < 16 and 1 < cand[2] < 20:
             return cand
-    return TARGET_CM + v * dist_cm  # fallback
+    return TARGET_CM + v * dist_cm
 
 
 def _catmull_rom(P, samples=400):
-    """Sample a Catmull-Rom spline through the given control points."""
     P = [np.asarray(p, float) for p in P]
     pts = []
     for i in range(len(P) - 3):
@@ -73,7 +48,6 @@ def _catmull_rom(P, samples=400):
 
 
 def _resample_by_arclength(curve, step_cm):
-    """Return points spaced ~step_cm apart along the curve (by arc length)."""
     seg = np.linalg.norm(np.diff(curve, axis=0), axis=1)
     s = np.concatenate([[0], np.cumsum(seg)])
     total = s[-1]
@@ -91,33 +65,28 @@ def _resample_by_arclength(curve, step_cm):
 
 
 def waypoints_spline(spawn_cm, target_cm, rng, step_cm=WAYPOINT_STEP):
-    """Randomized curved path: 1-2 off-line control points bow the path into
-    an arc or S-curve, sampled every `step_cm` along the arc length."""
     seg = target_cm - spawn_cm
     L = np.linalg.norm(seg)
     d = seg / max(L, 1e-9)
-    # two independent unit vectors perpendicular to the segment
     perp = np.cross(d, [0, 0, 1.0])
     if np.linalg.norm(perp) < 1e-6:
         perp = np.cross(d, [0, 1.0, 0])
     perp /= np.linalg.norm(perp)
     perp2 = np.cross(d, perp); perp2 /= np.linalg.norm(perp2)
 
-    bow = rng.uniform(0.25, 0.5) * L          # how far the curve bulges
-    a1 = rng.uniform(0, 2*np.pi)              # random bulge direction 1
+    bow = rng.uniform(0.25, 0.5) * L
+    a1 = rng.uniform(0, 2*np.pi)
     off1 = (np.cos(a1)*perp + np.sin(a1)*perp2) * bow
 
     if rng.random() < 0.5:
-        # single arc: one control point near the middle
         ctrl = [spawn_cm + d*L*0.5 + off1]
     else:
-        # S-curve: two control points bulging opposite ways
         a2 = a1 + np.pi + rng.uniform(-0.6, 0.6)
         off2 = (np.cos(a2)*perp + np.sin(a2)*perp2) * bow * rng.uniform(0.6, 1.0)
         ctrl = [spawn_cm + d*L*0.33 + off1,
                 spawn_cm + d*L*0.66 + off2]
 
-    P = [spawn_cm, spawn_cm, *ctrl, target_cm, target_cm]  # padded ends
+    P = [spawn_cm, spawn_cm, *ctrl, target_cm, target_cm]
     curve = _catmull_rom(P)
     return _resample_by_arclength(curve, step_cm)
 
@@ -145,7 +114,6 @@ class PID:
         return self.kp * err + self.ki * self.i + self.kd * d
 
 
-# ---- tiny 5x7 bitmap font for burning labels into frames (no extra deps) ----
 FONT = {
  '0':["01110","10001","10011","10101","11001","10001","01110"],
  '1':["00100","01100","00100","00100","00100","00100","01110"],
@@ -194,7 +162,7 @@ def run_clip(model, data, pid, spawn_cm, band_label, dist_cm, fps, timestep,
     data.qvel[0:3] = 0.0
     mujoco.mj_forward(model, data)
 
-    wps = waypoints_spline(spawn_cm, TARGET_CM, rng)   # curved, randomized path
+    wps = waypoints_spline(spawn_cm, TARGET_CM, rng)
     wi = 0
     inter_id = model.body("inter_target").mocapid[0]
     sx = model.joint("sphere_slide_x").qposadr[0]
@@ -225,7 +193,6 @@ def run_clip(model, data, pid, spawn_cm, band_label, dist_cm, fps, timestep,
     for _ in range(int(fps * 0.8)):
         frames.append(last.copy())
 
-    # burn labels on every frame
     result = "HIT" if hit else "MISS"
     line1 = f"RUN {run_idx}/{n_total}  {band_label}"
     line2 = f"DIST {dist_cm:.2f} cm   {result}"
@@ -259,7 +226,6 @@ def main():
     cam.azimuth = 135
     cam.elevation = -20
 
-    # build the list of (distance, band_label) — 10 runs
     plan = []
     for lo, hi, n, label in BANDS:
         for _ in range(n):

@@ -1,21 +1,6 @@
-"""Experiment 10 (RQ2): do the constraint penalties work when the constraints actually bind?
-
-Same five cases as Experiment 2 (task, control, smooth, fov, all) and the same dense task reward, but with a target near the edge
-of the workspace and three violation measures that count how often the robot breaks each constraint:
-  * edge steps      : steps spent beyond 80% of the workspace radius  (field-of-view constraint)
-  * saturated steps : steps where any action is at 95% or more of its limit  (bounded-control constraint)
-  * jerky steps     : steps where the action changes by more than 0.5 from the last step  (smoothness constraint)
-plus boundary exits and success. PPO (default) or SAC.
-
-Defaults: PPO, 3 seeds, 100,000 steps, target (-5,-3,10) cm, 100 test episodes.
-Example (one case):
-    py train_experiment10.py --cases task
-"""
-
 from __future__ import annotations
 import sys as _sys
 from pathlib import Path as _Path
-# make the shared modules in <repo>/environment importable (added for the repository layout)
 _ENV = _Path(__file__).resolve().parent / "environment"
 _sys.path.insert(0, str(_ENV))
 
@@ -68,7 +53,6 @@ def make_env(args: argparse.Namespace, case: str, seed: int) -> Experiment2Env:
 
 
 def evaluate_model(model, args: argparse.Namespace, case: str, seed: int):
-    """Evaluate with identical deterministic start seeds and log constraints."""
     env = make_env(args, case, seed)
     rows: list[dict] = []
     success_threshold = args.success_cm / 100.0
@@ -407,4 +391,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

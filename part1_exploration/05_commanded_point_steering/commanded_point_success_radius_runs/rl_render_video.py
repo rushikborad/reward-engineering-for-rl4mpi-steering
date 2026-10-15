@@ -1,18 +1,9 @@
-"""
-Record the trained RL agent steering the sphere to the target using ONLY the
-learned policy (no waypoints, no spline). Renders several episodes to one MP4,
-with a burned-in label showing the spawn distance and result.
-
-Usage:
-  py rl_render_video.py --model rl_mpi_ppo --algo ppo --episodes 6 --out rl_agent.mp4
-"""
 import argparse
 import numpy as np
 import mujoco
 import imageio.v2 as imageio
 from rl_train_mpi import MPIScanner3DEnv, TARGET, MAX_STEPS_EVAL
 
-# tiny bitmap font (subset) for labels
 FONT = {
  '0':["01110","10001","10011","10101","11001","10001","01110"],
  '1':["00100","01100","00100","00100","00100","00100","01110"],
@@ -76,7 +67,7 @@ def main():
     from rl_train_mpi import MAZE_LIMIT
     model = (PPO if args.algo=="ppo" else SAC).load(args.model)
 
-    thr = args.success_cm / 100.0  # success radius in metres
+    thr = args.success_cm / 100.0
 
     env = MPIScanner3DEnv(max_steps=MAX_STEPS_EVAL, seed=args.seed)
     renderer = mujoco.Renderer(env.model, height=args.height, width=args.width)
@@ -88,8 +79,7 @@ def main():
     hits = 0
     for ep in range(args.episodes):
         obs,_ = env.reset()
-        d0 = float(obs[-1]) * 100  # spawn dist cm
-        # run WITHOUT the env's built-in 2 cm stop, so we can score any threshold
+        d0 = float(obs[-1]) * 100
         env.data.ctrl[0:3] = 0
         min_dist = float(obs[-1])
         frames = []; k = 0
@@ -106,7 +96,6 @@ def main():
             if k % steps_per_frame == 0:
                 renderer.update_scene(env.data, camera=cam)
                 frames.append(renderer.render().copy())
-            # stop early if it reaches this threshold, or leaves the workspace
             if dist < thr or np.any(np.abs(pos) > MAZE_LIMIT):
                 break
         renderer.update_scene(env.data, camera=cam)

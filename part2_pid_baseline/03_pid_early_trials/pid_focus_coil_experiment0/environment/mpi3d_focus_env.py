@@ -1,25 +1,3 @@
-"""
-mpi3d_book_env.py — 3D MPI steering using the LINEAR near-FFP physics from
-Knopp & Buzug (Introduction into MPI), which makes the task faithful, fast,
-AND controllable (the fix for the earlier full-Biot-Savart failures).
-
-Physics (book Sec. 2.4, Eq. 2.52):
-  * Near the field-free point the selection field is LINEAR:
-        H_sel(r) = G ⊙ (r − r_ffp)
-    with the Maxwell-forced asymmetric gradients  Gy = −2 Gx = −2 Gz.
-  * The DRIVE field shifts the FFP linearly:  r_ffp = (drive field)/G.
-    So commanding currents moves the FFP by an invertible linear map — no
-    expensive solver, no instability (this is what broke the earlier envs).
-  * FOCUS field adds a slow, strong bias to r_ffp, extending reach
-    (book Sec. 2.6) — still linear, so it does not enlarge the control burden.
-  * Force on the particle:  F = ½ (χ V / µ0) ∇|B|²  ≈  −k (r − r_ffp)
-    a restoring pull toward the FFP (analytic; cheap), plus Stokes drag.
-
-Action (3-D): commanded x/y/z focus-field components, normalized to [-1, 1].
-Observation (14-D): position(3), velocity(3), FFP(3), vector to target(3),
-distance(1), and receive-signal proxy(1).
-Reward: potential-based shaping (PBRS), success at SUCCESS_THRESH.
-"""
 from pathlib import Path
 
 import gymnasium as gym
@@ -27,44 +5,35 @@ import mujoco
 import numpy as np
 from gymnasium import spaces
 
-# ---- gradients calibrated to Knopp & Buzug real values ----
-# Book: |Gy| = 3 T/m (strong axis), Gy = -2 Gx = -2 Gz  =>  Gx=Gz=1.5 T/m.
-GX =  1.5            # T/m
-GY = -3.0            # T/m (strong axis, book's 3 T/m)
-GZ =  1.5            # T/m
+GX =  1.5
+GY = -3.0
+GZ =  1.5
 GRAD = np.array([GX,GY,GZ])
 MU0  = 4e-7*np.pi
 
-# Reachability from real field strengths:  FFP shift = field / gradient.
-# Drive field capped at 20 mT (SAR/PNS limit) -> ~13 mm on x/z, ~6.7 mm on y.
-DRIVE_FIELD = 20e-3   # 20 mT drive amplitude (book's SAR/PNS-limited value)
-FOCUS_FIELD = 100e-3  # 100 mT maximum focus-field component per axis
-# FFP shift is axis dependent: |delta r_i| = |B_focus,i / G_i|.
-DRIVE_REACH_AXIS = DRIVE_FIELD / np.abs(GRAD)  # [13.3, 6.7, 13.3] mm
-FOCUS_REACH_AXIS = FOCUS_FIELD / np.abs(GRAD)  # [66.7, 33.3, 66.7] mm
-# Compatibility alias used by the PID and rendering scripts. This is a 3-vector.
+DRIVE_FIELD = 20e-3
+FOCUS_FIELD = 100e-3
+DRIVE_REACH_AXIS = DRIVE_FIELD / np.abs(GRAD)
+FOCUS_REACH_AXIS = FOCUS_FIELD / np.abs(GRAD)
 REACH_MAX = FOCUS_REACH_AXIS
-FIELD_CENTER = np.array([0.0,0.0,0.10])   # workspace/coil centre (matches XML)
+FIELD_CENTER = np.array([0.0,0.0,0.10])
 DEFAULT_XML = Path(__file__).resolve().with_name("easy_3d_focus_coils.xml")
 
-# force / dynamics
-K_PULL   = 12.0      # effective restoring stiffness toward the FFP (N/m)
-ETA      = 3.0       # Stokes drag coefficient scale
+K_PULL   = 12.0
+ETA      = 3.0
 SPHERE_R = 0.02
 MASS     = 0.01
 A_MAX    = 60.0
-FFP_SMOOTH = 0.3     # command smoothing (drive slew limit analogue)
+FFP_SMOOTH = 0.3
 
-# task
 TARGET_DEFAULT = (0.02,0.02,0.10)
 SUCCESS_THRESH = 0.005
 PREC_THRESH    = 0.01
-WORKSPACE      = 0.10          # boundary radius from FIELD_CENTER (contains reach)
+WORKSPACE      = 0.10
 SPAWN_MIN      = 0.01
 SPAWN_MAX      = 0.06
 MAX_STEPS_DEFAULT = 400
 
-# PBRS reward
 K_PROG=20.0; GAMMA=0.99; K_CTRL=0.01; K_VEL=0.05; VEL_GATE=0.015
 K_SUCC=50.0; K_HOLD=1.0
 
@@ -99,28 +68,23 @@ class MPI3DBookEnv(gym.Env):
         self.ffp=np.zeros(3); self.u_rx=0.0; self.steps=0
 
     def _clip_ffp(self, position):
-        """Clip an FFP world position to the axis-dependent focus-field limits."""
         offset = np.asarray(position, dtype=float) - FIELD_CENTER
         return FIELD_CENTER + np.clip(offset, -FOCUS_REACH_AXIS, FOCUS_REACH_AXIS)
 
-    # ---- book physics: linear selection field near the FFP ----
     def _B_total(self, pos):
-        # H_sel = G ⊙ (pos - ffp);  |B| ~ |G ⊙ (pos-ffp)|
         return GRAD*(pos-self.ffp)
 
     def _grad_B2(self, pos):
-        # ∇|B|² for B = G⊙(pos-ffp):  d/dr_i |B|² = 2 G_i² (pos_i - ffp_i)
         d=pos-self.ffp
         return 2.0*(GRAD**2)*d
 
     def _u_rx(self, pos):
-        # MPI receive signal proxy: strong when particle is near the FFP
         d=np.linalg.norm(pos-self.ffp)
         return float(np.exp(-(d/0.02)**2))
 
     def _pos(self):
         mujoco.mj_forward(self.model,self.data)
-        return self.data.xpos[self._sphere_bid].copy()   # true world position
+        return self.data.xpos[self._sphere_bid].copy()
     def _vel(self): return self.data.qvel[[self.qx,self.qy,self.qz]].copy()
 
     def _obs(self):
@@ -133,7 +97,7 @@ class MPI3DBookEnv(gym.Env):
         for _ in range(100):
             v=self.rng.normal(size=3); v/=np.linalg.norm(v)
             d=self.rng.uniform(self.spawn_min,self.spawn_max)
-            sp=self._target+v*d  # spawn on shell around target (clamped to reach below)
+            sp=self._target+v*d
             if np.linalg.norm(sp-self._target)>=SPAWN_MIN: break
         self.data.qpos[[self.qx,self.qy,self.qz]]=sp; self.data.qvel[:]=0
         tid=mujoco.mj_name2id(self.model,mujoco.mjtObj.mjOBJ_BODY,"target")
@@ -155,17 +119,14 @@ class MPI3DBookEnv(gym.Env):
 
     def step(self, action):
         action=np.clip(action,-1,1).astype(np.float32)
-        # Each normalized action component commands one homogeneous focus-field
-        # channel. The unequal book gradients therefore give unequal FFP reach.
         ffp_cmd=FIELD_CENTER+action*FOCUS_REACH_AXIS
         self.ffp=FFP_SMOOTH*self.ffp+(1-FFP_SMOOTH)*ffp_cmd
         self.ffp=self._clip_ffp(self.ffp)
-        # move FFP marker
         self.data.qpos[[self.fx,self.fy,self.fz]]=self.ffp
         for _ in range(self.frame_skip):
             pos=self._pos(); vel=self._vel()
             gB2=self._grad_B2(pos)
-            Kphys=K_PULL/(2.0*np.mean(GRAD**2))       # scale grad|B|² to a stiffness
+            Kphys=K_PULL/(2.0*np.mean(GRAD**2))
             F=-0.5*Kphys*gB2 - 6*np.pi*ETA*SPHERE_R*vel
             n=np.linalg.norm(F); Fcap=MASS*A_MAX
             if n>Fcap: F=F*(Fcap/n)
@@ -203,7 +164,6 @@ if __name__=="__main__":
     env=MPI3DBookEnv()
     obs,_=env.reset()
     print("obs",obs.shape,"action",env.action_space.shape)
-    # reach test: command FFP toward far target, does robot follow?
     import numpy as np
     for tgt in [(0.05,0.05,0.10),(0.10,0.08,0.12),(0.12,0.10,0.12)]:
         env.set_target(tgt); env.set_spawn_max(0.05)

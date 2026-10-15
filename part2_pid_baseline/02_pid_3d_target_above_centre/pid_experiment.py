@@ -1,43 +1,26 @@
-"""
-3D PID reaching experiment for the 'easy' MuJoCo microrobot scene.
-
-Design (all distances in cm; scene is in meters, so cm/100 = m):
-  1. Random spawn is placed 7-14 cm from the fixed target.
-  2. Target / spawn / intermediate markers are small (see XML sizes).
-  3. Intermediate targets are generated every 2 cm along the straight path.
-  4. Target is fixed at (-5, -5, -5) cm.
-  5. Full 3D, including the -Z axis (target and spawn may have z < 0).
-  6. Success = spawn sphere surface touches target diameter:
-         center_distance <= r_sphere + r_target.
-
-Run:  py pid_experiment.py --episodes 500 --seed 0 --csv results/results.csv
-"""
 import argparse
 import csv
 import numpy as np
 import mujoco
 
-M = 0.01  # 1 cm in meters
+M = 0.01
 
-# ---- geometry (must match the XML) ----
 TARGET_CM      = np.array([-5.0, -5.0, 5.0])
-R_SPHERE_CM    = 0.6    # sphere_geom size in XML = 0.006 m
-R_TARGET_CM    = 0.5    # target_geom size in XML = 0.005 m
-TOUCH_CM       = R_SPHERE_CM + R_TARGET_CM   # success threshold (center distance)
+R_SPHERE_CM    = 0.6
+R_TARGET_CM    = 0.5
+TOUCH_CM       = R_SPHERE_CM + R_TARGET_CM
 
 DIST_MIN_CM    = 7.0
 DIST_MAX_CM    = 14.0
-WAYPOINT_STEP  = 2.0    # intermediate target every 2 cm
+WAYPOINT_STEP  = 2.0
 
-# ---- PID gains (per-axis, identical) ----
 KP, KI, KD = 40.0, 2.0, 8.0
-CTRL_CLIP  = 1.0        # matches motor ctrlrange
-MAX_STEPS  = 8000       # sim steps per episode safety cap (raised from 4000)
-WP_REACH_CM = 1.0       # advance to next waypoint when within 1 cm
+CTRL_CLIP  = 1.0
+MAX_STEPS  = 8000
+WP_REACH_CM = 1.0
 
 
 def random_spawn(rng):
-    """Uniform-ish direction, distance in [7,14] cm from the target."""
     v = rng.normal(size=3)
     v /= np.linalg.norm(v)
     d = rng.uniform(DIST_MIN_CM, DIST_MAX_CM)
@@ -45,7 +28,6 @@ def random_spawn(rng):
 
 
 def waypoints(spawn_cm, target_cm, step_cm=WAYPOINT_STEP):
-    """Intermediate targets every `step_cm` along the straight path."""
     seg = target_cm - spawn_cm
     total = np.linalg.norm(seg)
     n = max(1, int(np.floor(total / step_cm)))

@@ -1,20 +1,5 @@
-"""
-Train an RL agent on the visible book-based focus-field MuJoCo environment.
-
-The focus coils extend the reachable range far beyond drive-only (~5 cm -> ~15 cm),
-so targets can be placed much farther out. A success-gated curriculum grows the
-spawn distance as the agent succeeds.
-
-Train and automatically create an MP4:
-  py train_focus_sac.py --algo sac --steps 200000 --curriculum
-Evaluate:
-  py train_focus_sac.py --eval-only --algo sac --model mpi3d_focus_sac.zip
-TensorBoard:
-  tensorboard --logdir tb_focus
-"""
 import sys as _sys
 from pathlib import Path as _Path
-# make the shared modules in <repo>/environment importable (added for the repository layout)
 _ENV = _Path(__file__).resolve().parent / "environment"
 _sys.path.insert(0, str(_ENV))
 import argparse, numpy as np
@@ -47,7 +32,6 @@ class CurriculumTB(BaseCallback):
             self.logger.record("custom/dist_to_target",float(np.nanmean(self.dist)))
             self.logger.record("custom/precision_1cm_50",float(np.mean(self.prec)))
             self.logger.record("custom/spawn_max",self._cur)
-        # success-gated spawn growth
         if self.curriculum and self.env_ref is not None and self._since>=40:
             if len(self.succ)>=40 and np.mean(self.succ)>=0.55 and self._cur<self.spawn_max:
                 self._cur=min(self.spawn_max,self._cur+0.01); self._since=0
@@ -135,7 +119,7 @@ def main():
     if args.algo=="sac":
         model=SAC("MlpPolicy",env,verbose=1,buffer_size=300000,batch_size=256,gamma=0.99,
                   tau=0.005,learning_rate=3e-4,learning_starts=3000,
-                  ent_coef="auto_0.5",target_entropy=-3.0,   # 3-D continuous action
+                  ent_coef="auto_0.5",target_entropy=-3.0,
                   policy_kwargs=dict(net_arch=[256,256]),tensorboard_log=args.logdir,seed=args.seed)
     else:
         model=PPO("MlpPolicy",env,verbose=1,n_steps=2048,batch_size=256,gamma=0.99,

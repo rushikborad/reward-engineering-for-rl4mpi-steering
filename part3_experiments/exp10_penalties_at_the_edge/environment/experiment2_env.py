@@ -1,22 +1,3 @@
-"""Constraint-reward ablation environment for thesis Experiment 2.
-
-Experiment 2 starts from the best Experiment 1 task signal (dense distance)
-and changes only constraint penalties.  The MuJoCo dynamics, target, spawn
-distribution, action space and success test remain those of the book-based
-focus-field environment.
-
-Cases:
-    task    dense task reward only
-    control dense task reward + control-magnitude penalty
-    smooth  dense task reward + action-slew penalty
-    fov     dense task reward + soft field-of-view penalty
-    all     dense task reward + all three penalties
-
-The action is a normalized focus-field command in [-1, 1].  It is therefore
-reported both as a normalized control proxy and as an equivalent focus-field
-magnitude in mT.  These are not calibrated coil currents.
-"""
-
 from __future__ import annotations
 
 import numpy as np
@@ -25,8 +6,6 @@ from mpi3d_focus_env import FIELD_CENTER, WORKSPACE, MPI3DBookEnv
 
 
 class Experiment2Env(MPI3DBookEnv):
-    """Book-based focus-field environment with selectable constraints."""
-
     VALID_CASES = ("task", "control", "smooth", "fov", "all")
 
     def __init__(
@@ -54,7 +33,6 @@ class Experiment2Env(MPI3DBookEnv):
         self.fov_oob_penalty = float(fov_oob_penalty)
 
     def reset(self, *, seed=None, options=None):
-        """Sample a shell point and reject starts outside the spherical FOV."""
         rejected = 0
         for attempt in range(200):
             observation, info = super().reset(
@@ -86,7 +64,6 @@ class Experiment2Env(MPI3DBookEnv):
         fov_fraction = fov_radius / WORKSPACE
         boundary_excess = max(0.0, fov_fraction - self.fov_start)
 
-        # Dense task signal is kept identical in every ablation case.
         reward = -normalized_distance
         if success:
             reward += 1.0
@@ -123,4 +100,3 @@ class Experiment2Env(MPI3DBookEnv):
             }
         )
         return observation, float(reward), terminated, truncated, info
-

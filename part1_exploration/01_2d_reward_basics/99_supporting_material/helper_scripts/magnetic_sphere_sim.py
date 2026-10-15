@@ -4,22 +4,10 @@ import numpy as np
 import time
 import math
 
-# Vacuum permeability
 MU_0 = 4 * math.pi * 1e-7
 
 
-# ---------- Biot–Savart for a circular current loop ----------
-
 def biot_savart_loop(point, center, radius, current, n_segments=200):
-    """
-    Magnetic field B at 'point' due to a circular current loop.
-
-    Loop lies in XY-plane (normal +Z), centered at 'center' = [cx, cy, cz].
-    radius in meters, current in Amperes.
-
-    Discrete Biot–Savart:
-        dB = mu0 * I / (4*pi) * (dl x r_vec) / |r_vec|^3
-    """
     point = np.array(point, dtype=float)
     center = np.array(center, dtype=float)
 
@@ -53,7 +41,6 @@ def biot_savart_loop(point, center, radius, current, n_segments=200):
 
 
 def compute_total_B(point, coils):
-    """Sum B-field from all coils at a given point."""
     B_total = np.zeros(3, dtype=float)
     for coil in coils:
         B_total += biot_savart_loop(
@@ -67,12 +54,6 @@ def compute_total_B(point, coils):
 
 
 def compute_force_from_grad_B2(pos, coils, k_grad=5e5, h=0.01):
-    """
-    Force on a small paramagnetic sphere:
-        F ≈ k_grad * ∇|B|^2
-
-    k_grad is scaled so motion is clearly visible.
-    """
     pos = np.array(pos, dtype=float)
     grad = np.zeros(3, dtype=float)
 
@@ -92,21 +73,17 @@ def compute_force_from_grad_B2(pos, coils, k_grad=5e5, h=0.01):
     return F
 
 
-# ---------- Main PyBullet simulation ----------
-
 def main():
     p.connect(p.GUI)
     p.setAdditionalSearchPath(pybullet_data.getDataPath())
 
     p.resetSimulation()
-    p.setGravity(0, 0, 0)          # no gravity -> ball stays at same height
+    p.setGravity(0, 0, 0)
     p.setTimeStep(1.0 / 240.0)
 
-    # Plane just for visual background
     plane_id = p.loadURDF("plane.urdf")
 
-    # ---------- ONE LEFT WALL ----------
-    wall_half_extents = [0.01, 0.6, 0.4]  # thin in x, wide in y, some height in z
+    wall_half_extents = [0.01, 0.6, 0.4]
     col_wall = p.createCollisionShape(p.GEOM_BOX, halfExtents=wall_half_extents)
     vis_wall = p.createVisualShape(
         p.GEOM_BOX,
@@ -114,32 +91,28 @@ def main():
         rgbaColor=[0.8, 0.8, 0.8, 1.0]
     )
 
-    # Left wall at x = -0.6
     left_wall_id = p.createMultiBody(
         baseMass=0.0,
         baseCollisionShapeIndex=col_wall,
         baseVisualShapeIndex=vis_wall,
         basePosition=[-0.6, 0.0, wall_half_extents[2]]
     )
-    # High restitution so it reflects, very little friction
     p.changeDynamics(left_wall_id, -1,
                      restitution=0.9,
                      lateralFriction=0.02)
 
-    # ---------- SPHERE ----------
-    sphere_radius = 0.05   # 5 cm
+    sphere_radius = 0.05
     mass = 0.2
 
     col_sphere = p.createCollisionShape(p.GEOM_SPHERE, radius=sphere_radius)
     vis_sphere = p.createVisualShape(
         p.GEOM_SPHERE,
         radius=sphere_radius,
-        rgbaColor=[1, 0, 0, 1]  # red
+        rgbaColor=[1, 0, 0, 1]
     )
 
-    # Fixed height for 2D-like motion
     z_plane = 0.2
-    sphere_start_pos = [0.3, 0.0, z_plane]   # starts on the right
+    sphere_start_pos = [0.3, 0.0, z_plane]
     sphere_id = p.createMultiBody(
         baseMass=mass,
         baseCollisionShapeIndex=col_sphere,
@@ -147,7 +120,6 @@ def main():
         basePosition=sphere_start_pos
     )
 
-    # Very low damping & friction => natural sliding & bouncing
     p.changeDynamics(
         sphere_id,
         -1,
@@ -159,24 +131,20 @@ def main():
         rollingFriction=0.0
     )
 
-    # Give the ball an initial velocity toward the wall
-    initial_velocity = [-1.5, 0.2, 0.0]  # towards -x, slight +y
+    initial_velocity = [-1.5, 0.2, 0.0]
     p.resetBaseVelocity(sphere_id, linearVelocity=initial_velocity)
 
-    # ---------- COIL NEAR THE WALL ----------
-    # Coil at same height as ball, slightly in front of wall
     coils = [
         {
             "name": "coil_near_wall",
-            "center": [-0.5, 0.0, z_plane],  # between ball and wall
-            "radius": 0.08,                  # 8 cm radius
-            "current": 10.0,                 # 10 A effective
+            "center": [-0.5, 0.0, z_plane],
+            "radius": 0.08,
+            "current": 10.0,
             "color": [0, 0.5, 1, 1],
             "n_segments": 200
         }
     ]
 
-    # Draw coil as blue circle
     for coil in coils:
         center = np.array(coil["center"], dtype=float)
         R = coil["radius"]
@@ -208,19 +176,16 @@ def main():
 
     step = 0
 
-    # ---------- Simulation loop ----------
     try:
         while True:
             pos, orn = p.getBasePositionAndOrientation(sphere_id)
 
-            # Compute magnetic force from grad |B|^2
             F = compute_force_from_grad_B2(
                 pos,
                 coils,
-                k_grad=5e5,   # main knob: change for stronger/weaker magnetic effect
+                k_grad=5e5,
                 h=0.01
             )
-            # Keep motion in the plane: ignore z-force
             F[2] = 0.0
 
             if step % 240 == 0:
@@ -234,7 +199,6 @@ def main():
                 flags=p.WORLD_FRAME
             )
 
-            # Optional: limit speed so the ball stays in view
             lin_vel, ang_vel = p.getBaseVelocity(sphere_id)
             lin_vel = np.array(lin_vel)
             speed = np.linalg.norm(lin_vel)

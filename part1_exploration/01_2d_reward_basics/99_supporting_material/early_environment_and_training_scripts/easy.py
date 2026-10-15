@@ -41,14 +41,12 @@ RX_AXIS = np.array([0.0, 0.0, 1.0], dtype=float)
 M_SAT = 1.0e-6
 M_K = 25.0
 
-# world bounds check (maze centered around 0,0)
 MAZE_LIMIT = 0.17
 TARGET_THRESH = 0.02
 
-# --- NEW: easy spawn near target but NOT inside success threshold ---
-SPAWN_MIN_DIST = 0.065   # must be > TARGET_THRESH (0.02), so not instant success
-SPAWN_MAX_DIST = 0.085   # still easy
-SPAWN_MARGIN = 0.02      # keep away from outer wall
+SPAWN_MIN_DIST = 0.065
+SPAWN_MAX_DIST = 0.085
+SPAWN_MARGIN = 0.02
 
 
 def circular_coil_B(point, center, axis, radius, current, n_segments=N_SEGMENTS):
@@ -213,7 +211,6 @@ class MPIScannerEnv(gym.Env):
 
         self.sphere_mass = float(self.model.body_mass[self.sphere_body_id])
 
-        # Slide joints move relative to this base, so we convert world spawn -> qpos using this.
         self.sphere_base_xy = self.model.body_pos[self.sphere_body_id][:2].copy()
 
         self.j_sx = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "sphere_slide_x")
@@ -343,7 +340,6 @@ class MPIScannerEnv(gym.Env):
         return obs
 
     def _sample_spawn_near_target_not_success(self, target_xy):
-        # sample within a ring: [SPAWN_MIN_DIST, SPAWN_MAX_DIST]
         for _ in range(200):
             dx = float(self.np_random.uniform(-SPAWN_MAX_DIST, SPAWN_MAX_DIST))
             dy = float(self.np_random.uniform(-SPAWN_MAX_DIST, SPAWN_MAX_DIST))
@@ -353,15 +349,12 @@ class MPIScannerEnv(gym.Env):
             x = float(target_xy[0] + dx)
             y = float(target_xy[1] + dy)
 
-            # keep away from walls so we don't immediately terminate
             x = float(np.clip(x, -MAZE_LIMIT + SPAWN_MARGIN, MAZE_LIMIT - SPAWN_MARGIN))
             y = float(np.clip(y, -MAZE_LIMIT + SPAWN_MARGIN, MAZE_LIMIT - SPAWN_MARGIN))
 
-            # ensure still not inside success threshold after clipping
             if float(np.hypot(x - target_xy[0], y - target_xy[1])) >= SPAWN_MIN_DIST:
                 return x, y
 
-        # fallback if something weird happens
         return float(target_xy[0] + SPAWN_MIN_DIST), float(target_xy[1])
 
     def reset(self, seed=None, options=None):
@@ -371,7 +364,6 @@ class MPIScannerEnv(gym.Env):
         self.model.opt.timestep = float(DT)
         self.model.opt.iterations = int(ITERATIONS)
 
-        # FFP marker
         self.data.qpos[self.qadr_x] = 0.0
         self.data.qpos[self.qadr_y] = 0.0
         self.data.qpos[self.qadr_z] = float(Z_REF)
@@ -384,13 +376,10 @@ class MPIScannerEnv(gym.Env):
 
         mujoco.mj_forward(self.model, self.data)
 
-        # target in WORLD
         self._target_xy = self._get_target_xy()
 
-        # --- NEW: spawn near target but not at target ---
         spawn_world_x, spawn_world_y = self._sample_spawn_near_target_not_success(self._target_xy)
 
-        # Convert world spawn -> joint qpos (relative to sphere base pos)
         self.data.qpos[self.qadr_sx] = float(spawn_world_x) - float(self.sphere_base_xy[0])
         self.data.qpos[self.qadr_sy] = float(spawn_world_y) - float(self.sphere_base_xy[1])
         self.data.qvel[:] = 0.0
@@ -440,7 +429,6 @@ class MPIScannerEnv(gym.Env):
 
             mujoco.mj_step(self.model, self.data)
 
-        # update FFP marker position for visualization
         self.data.qpos[self.qadr_x] = float(self.ffp_vis[0])
         self.data.qpos[self.qadr_y] = float(self.ffp_vis[1])
         self.data.qpos[self.qadr_z] = float(Z_REF)

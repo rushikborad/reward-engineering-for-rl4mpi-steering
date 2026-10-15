@@ -1,14 +1,4 @@
-"""
-Classical PID baseline for mpi3d_book_env_fixed.
-
-The environment action is a commanded field-free-point position:
-    action = (ffp_command - FIELD_CENTER) / REACH_MAX
-
-This evaluates a PID controller; it does not train a neural network. The
-optional spawn range is useful for comparing the controller with the far-start
-render (for example, 60-100 mm from the target).
-"""
-import sys as _sys, pathlib as _pl  # env-path
+import sys as _sys, pathlib as _pl
 _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent / "environment"))
 import argparse
 import numpy as np

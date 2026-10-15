@@ -1,38 +1,4 @@
-"""
-PID control in the FULL-PHYSICS MPI environment (fullphys.py).
-
-Unlike the FFP-following environment (where the action IS the field-free point),
-here the action is the DRIVE-COIL CURRENTS. The relationship
-
-    currents -> Biot-Savart field -> field-free point -> grad|B|^2 force -> motion
-
-is nonlinear and coupled, so there is no exact "desired-force -> currents" inverse.
-We therefore use a practical, honest PID:
-
-  * error            e   = target - ball_position           (3-vector, metres)
-  * PID output       u   = Kp*e + Ki*integral(e) + Kd*d(e)/dt
-  * action (currents) a  = clip( u / U_SCALE , -1, 1 )
-
-i.e. a 3-axis PID whose output is mapped onto the normalised current action
-space. Each current axis is treated as loosely aligned with a spatial axis; the
-integral term absorbs the steady coupling. This is the fair current-based
-analogue of the FFP-following PID, and it runs directly in the real physics.
-
-Two optional refinements are included and ON by default:
-  * a near-target velocity brake (helps settle instead of overshoot);
-  * anti-windup clamping on the integrator.
-
-USAGE
-  # evaluate PID over N episodes, print success @3/1 cm and mean distance:
-  py pid_fullphys.py --episodes 50 --maxsteps 400
-
-  # tune gains from the command line:
-  py pid_fullphys.py --episodes 30 --kp 45 --ki 8 --kd 6 --uscale 0.06
-
-  # grid-search a few gain sets and print the best:
-  py pid_fullphys.py --grid --episodes 20
-"""
-import sys as _sys, pathlib as _pl  # env-path
+import sys as _sys, pathlib as _pl
 _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent / "environment"))
 import argparse
 import numpy as np
@@ -40,15 +6,14 @@ import fullphys as FP
 
 
 class PID3D:
-    """Independent PID per axis; output mapped to the [-1,1] current action."""
     def __init__(self, kp=60.0, ki=12.0, kd=8.0, u_scale=0.12, dt=1.0,
                  i_clamp=0.05, brake=8.0, brake_gate=0.03):
         self.kp, self.ki, self.kd = kp, ki, kd
         self.u_scale = u_scale
         self.dt = dt
         self.i_clamp = i_clamp
-        self.brake = brake            # velocity damping near the target
-        self.brake_gate = brake_gate  # activate the brake within this distance (m)
+        self.brake = brake
+        self.brake_gate = brake_gate
         self.reset()
 
     def reset(self):
@@ -56,17 +21,13 @@ class PID3D:
         self.prev_e = None
 
     def __call__(self, err, vel, dist):
-        # integral with anti-windup
         self.integ += err * self.dt
         self.integ = np.clip(self.integ, -self.i_clamp, self.i_clamp)
-        # derivative on error
         de = np.zeros(3) if self.prev_e is None else (err - self.prev_e) / self.dt
         self.prev_e = err.copy()
         u = self.kp * err + self.ki * self.integ + self.kd * de
-        # near-target velocity brake: subtract a term proportional to velocity
         if dist < self.brake_gate:
             u = u - self.brake * vel
-        # map onto the normalised current action space
         a = np.clip(u * self.u_scale, -1.0, 1.0)
         return a.astype(np.float32)
 
@@ -92,7 +53,6 @@ def run_episode(env, pid, spawn=None, max_steps=400):
 def evaluate(kp, ki, kd, u_scale, episodes, max_steps, seed=123,
              brake=4.0, verbose=True):
     env = FP.MPIScannerEnvDist(mode="xyz", max_steps=max_steps)
-    # dt used by the PID: one env step of wall-clock-agnostic units
     dt = 1.0
     pid = PID3D(kp, ki, kd, u_scale, dt, brake=brake)
     mins, finals = [], []

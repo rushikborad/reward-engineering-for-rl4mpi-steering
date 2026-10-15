@@ -1,4 +1,3 @@
-"""Evaluate a classical PID controller in the focus-coil environment."""
 import argparse
 
 import numpy as np

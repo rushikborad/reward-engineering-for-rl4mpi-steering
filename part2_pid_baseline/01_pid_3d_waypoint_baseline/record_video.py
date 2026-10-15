@@ -1,12 +1,3 @@
-"""
-Record ONE PID reaching episode from the 'easy' 3D scene to an MP4.
-
-Uses MuJoCo's offscreen Renderer (no display needed) + imageio/ffmpeg.
-
-Run:
-  py record_video.py --seed 3 --out run.mp4
-  py record_video.py --seed 3 --out run.mp4 --width 1280 --height 720 --fps 60
-"""
 import argparse
 import numpy as np
 import mujoco
@@ -69,7 +60,6 @@ def main():
     rng = np.random.default_rng(args.seed)
     pid = PID(KP, KI, KD, model.opt.timestep)
 
-    # record every Nth physics step so playback ~ real time
     steps_per_frame = max(1, int(round(1.0 / (args.fps * model.opt.timestep))))
 
     mujoco.mj_resetData(model, data)
@@ -86,9 +76,7 @@ def main():
     renderer = mujoco.Renderer(model, height=args.height, width=args.width)
     cam = mujoco.MjvCamera()
     mujoco.mjv_defaultCamera(cam)
-    # Look at the midpoint between a typical spawn region and the target so the
-    # whole trajectory (which goes down to -5,-5,-5 cm, below the table) stays in view.
-    cam.lookat[:] = TARGET_CM * M           # center on the target itself
+    cam.lookat[:] = TARGET_CM * M
     cam.distance = 0.22
     cam.azimuth = 135
     cam.elevation = -5
@@ -113,7 +101,6 @@ def main():
             renderer.update_scene(data, camera=cam)
             frames.append(renderer.render())
 
-    # hold final frame
     renderer.update_scene(data, camera=cam)
     last = renderer.render()
     for _ in range(int(args.fps * args.hold)):
