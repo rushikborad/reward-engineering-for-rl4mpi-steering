@@ -60,9 +60,6 @@ Overview with budgets, key figures and a glossary of the terms: [`part1_explorat
 | [`exp10_penalties_at_the_edge`](part3_experiments/exp10_penalties_at_the_edge) | Constraint penalties at the edge of the workspace | PPO |
 | [`exp11_hold_test_and_weight_sweeps`](part3_experiments/exp11_hold_test_and_weight_sweeps) | Hold test and penalty-weight sweeps | PPO |
 
-The experiments are numbered 0 to 11; there is no Experiment 4.
-
-**Common protocol.** Target (-2, -5, 10) cm; start distance 3-10 cm; success radius 2 cm; 400-step episodes; 200,000 training steps; 5 seeds; 100 deterministic test episodes every 25,000 steps with evaluation seed 10000. Exceptions are stated in the README of each experiment.
 
 ## Terms and abbreviations
 2D / 3D: two- and three-dimensional (the particle moves in a plane or in space). P1 to P10: the exploration experiments of Part I (P = preliminary), numbered in the order they were run. PPO: Proximal Policy Optimization; SAC: Soft Actor-Critic (reinforcement-learning algorithms). PBRS: potential-based reward shaping. PID: Proportional-Integral-Derivative controller. MPI: magnetic particle imaging. A full list with explanations is in `part1_exploration/README.md`.
