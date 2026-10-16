@@ -1,0 +1,3 @@
+dim,controller,episodes,reach_rate,oob_rate,completed_hold_rate,hold_mean_mm,hold_last50_mm,hold_within_2cm,hold_within_1cm,hold_within_0p5cm,hold_delta_action
+3D,pid,100,1.0,0.0,1.0,17.9549396607668,17.373392043626,1.0,0.0023,0.0,0.004911944339036392
+2D,pid,100,1.0,0.0,1.0,17.44773395780875,17.121951827024883,1.0,0.0174,0.0031,0.004239859432407651
