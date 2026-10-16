@@ -6,7 +6,7 @@ Supervisors: Prof. Dr. Anselm von Gladiß, M.Sc. Jan Herschel, Department of Com
 **Read this first:** every folder contains an `experiment_summary.pdf` (step and part folders: `overview.pdf`) that explains in a few pages what was done, why, in which environment, with which parameters, and what the result says.
 
 ## Description
-This repository contains the simulation environment and all experiment code of the project. A magnetic particle is steered through a MuJoCo model of a magnetic particle imaging (MPI) scanner with drive and focus coils. A reinforcement-learning agent (SAC or PPO) sets the coil currents; the project studies how the **reward design** (sparse, dense, potential-based shaping, waypoint, shell, well, rings), **constraint penalties** (control magnitude, smoothness, field of view), **disturbances** and **environmental forces** affect learning and steering accuracy, with a PID controller as classical baseline.
+This repository contains the simulation environment and all experiment code of the project. A magnetic particle is steered through a MuJoCo model of a magnetic particle imaging (MPI) scanner with drive and focus coils. A reinforcement-learning agent (SAC or PPO) sets the coil currents; the project studies how the **reward design** (sparse, dense, potential-based shaping, waypoint, shell, well, rings), **constraint penalties** (control magnitude, smoothness, field of view), **disturbances** and **environmental forces** affect learning and steering accuracy, with a PID controller as classical baseline, which is also compared directly with the learned policies.
 
 ## Repository structure
 The work has three parts of equal importance: the **exploration** (Part I), in which the task, the environment and the rewards were developed step by step, the **Proportional-Integral-Derivative (PID) baseline** (Part II), a classical controller that serves as reference, and the **controlled experiments** (Part III), which compare the final reward designs under one fixed protocol.
@@ -44,6 +44,11 @@ Overview with budgets, key figures and a glossary of the terms: [`part1_explorat
 | [`02_pid_3d_target_above_centre`](part2_pid_baseline/02_pid_3d_target_above_centre) | The same with the target at z = +5 cm: 74.8% |
 | [`03_pid_early_trials`](part2_pid_baseline/03_pid_early_trials) | Earlier PID scripts, PID for the focus-coil prototypes and PID-against-RL comparisons |
 | [`04_pid_final_environment_3d`](part2_pid_baseline/04_pid_final_environment_3d), [`05_pid_final_environment_2d`](part2_pid_baseline/05_pid_final_environment_2d) | PID in the final environment, same start points as the RL runs |
+| [`06_pid_targets`](part2_pid_baseline/06_pid_targets) | PID on the main, reachable and edge targets in 3D and 2D |
+| [`07_pid_hold_test`](part2_pid_baseline/07_pid_hold_test) | PID hold test: accuracy and smoothness after arrival |
+| [`08_pid_disturbances`](part2_pid_baseline/08_pid_disturbances) | PID under sensor and actuator disturbances |
+| [`09_pid_vessel_forces`](part2_pid_baseline/09_pid_vessel_forces) | PID with blood flow, gravity and roughness |
+| [`10_pid_gain_search`](part2_pid_baseline/10_pid_gain_search) | Optuna search of the PID gains compared with the hand-tuned gains |
 
 ## Part III - Controlled experiments
 | Folder | Experiment | Algorithms |
