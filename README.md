@@ -72,7 +72,7 @@ Overview with budgets, key figures and a glossary of the terms: [`part1_explorat
 ## Installation
 Python 3.10 or newer is recommended.
 ```bash
-git clone https://gitlab.uni-koblenz.de/health-data-intelligence/magnetic-particle-imaging/reward-engineering-for-rl4mpi-steering.git
+git clone https://github.com/rushikborad/reward-engineering-for-rl4mpi-steering.git
 cd reward-engineering-for-rl4mpi-steering
 python -m venv .venv
 # Windows: .venv\Scripts\activate      Linux/macOS: source .venv/bin/activate
